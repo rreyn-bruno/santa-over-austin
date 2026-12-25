@@ -17,7 +17,7 @@ const GradeShader = {
     varying vec2 vUv; uniform sampler2D tDiffuse, tAO; uniform vec2 uTexel; uniform float uAO, uVignette, uFade, uFlash;
     vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
     void main(){
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec3 c = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1000.0);
       if (uAO > 0.0) {
         float a = 0.25 * (texture2D(tAO, vUv + uTexel * vec2(-1.0, -1.0)).r + texture2D(tAO, vUv + uTexel * vec2(1.0, -1.0)).r + texture2D(tAO, vUv + uTexel * vec2(-1.0, 1.0)).r + texture2D(tAO, vUv + uTexel).r);
         c *= mix(1.0, a, uAO * (1.0 - smoothstep(0.35, 1.1, max(c.r, max(c.g, c.b))))); // things that shine are never dirtied
@@ -50,7 +50,7 @@ class AmbientOcclusion extends Pass {
         void main(){
           vec3 P = at(vUv); float z = -P.z; if (z > 420.0) { gl_FragColor = vec4(1.0); return; }
           vec2 e = 1.0 / uSize; vec3 r = at(vUv + vec2(e.x, 0.0)) - P, l = P - at(vUv - vec2(e.x, 0.0)), u = at(vUv + vec2(0.0, e.y)) - P, d = P - at(vUv - vec2(0.0, e.y));
-          vec3 N = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+          vec3 N = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d) + vec3(0.0, 0.0, 1e-7));
           float R = 2.6, pxr = clamp(R * uScale / z, 3.0, 70.0), sum = 0.0;
           vec2 g = mod(floor(gl_FragCoord.xy), 4.0); float rot = (g.x * 4.0 + g.y + mod(g.x + g.y, 2.0) * 7.0) / 16.0 * 6.2832;
           for (int i = 0; i < TAPS; i++) {
@@ -117,7 +117,7 @@ export class Engine {
   }
 
   private setup() {
-    this.composer?.dispose(); this.ao?.dispose(); this.ao = undefined;
+    this.composer?.passes.forEach((p) => p.dispose()); this.composer?.dispose(); this.ao = undefined;
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.quality === 2 ? 4 : this.quality === 1 ? 2 : 0 });
     if (this.quality > 0) rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.composer = new EffectComposer(this.renderer, rt);

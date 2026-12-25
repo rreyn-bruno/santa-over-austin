@@ -186,7 +186,8 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: { fx?: boolea
         ${fx ? `varying vec4 vFx; varying vec3 vSP; varying vec3 vSN; ${ENV} ${PANE}
         vec3 kitBump(vec3 N, vec3 p, float h){
           vec3 sx = dFdx(p), sy = dFdy(p), r1 = cross(sy, N), r2 = cross(N, sx); float det = dot(sx, r1);
-          return normalize(abs(det) * N - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2)); }` : ''}`)
+          vec3 k = abs(det) * N - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); float kk = dot(k, k);
+          return kk > 1e-12 ? k * inversesqrt(kk) : N; } // a surface seen exactly edge-on has no slope to work with` : ''}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         ${cut ? /* glsl */ `
         if (uCutRadius > 0.0) {
@@ -210,6 +211,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: { fx?: boolea
         // soft contact shading near the ground
         diffuseColor.rgb *= mix(mix(0.66, 1.0, smoothstep(-0.5, 4.0, vWPos.y)), 1.0, snowy);` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (!(dot(normal, normal) > 0.25)) normal = vec3(0.0, 0.0, 1.0); // needle-thin faces can interpolate to no direction at all
         ${fx ? 'if (kitH != 0.0 && sid != 11 && sid != 12) normal = kitBump(normal, vCutP, kitH * (1.0 - smoothstep(60.0, 170.0, vFogD)));' : ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${fx ? /* glsl */ `
@@ -233,7 +235,8 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: { fx?: boolea
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.indirectDiffuse += diffuseColor.rgb * kitLocal(vWPos, inverseTransformDirection(normal, viewMatrix));`)
       .replace('#include <opaque_fragment>', /* glsl */ `#include <opaque_fragment>
-        { float ff = cityFog(); gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor + ${fx ? 'totalEmissiveRadiance * 0.35' : 'vec3(0.0)'}, ff); }`);
+        { float ff = cityFog(); gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor + ${fx ? 'totalEmissiveRadiance * 0.35' : 'vec3(0.0)'}, ff);
+          if (!(dot(gl_FragColor.rgb, vec3(1.0)) < 1e6)) gl_FragColor.rgb = uFogColor; }`);
   };
   mat.customProgramCacheKey = () => `kit-${fx ? 1 : 0}${cut ? 1 : 0}${o.actor ? 1 : 0}${o.key ?? ''}`;
   return mat;
