@@ -1,0 +1,14 @@
+{
+  "name": "Santa Over Austin",
+  "short_name": "Santa Over ATX",
+  "description": "Christmas Eve in the Live Music Capital of the World. Fly the sleigh over Austin and deliver twelve presents.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#0b0e2e",
+  "theme_color": "#0b0e2e",
+  "categories": ["games"],
+  "icons": [{ "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

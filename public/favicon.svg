@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b0e2e"/><stop offset=".6" stop-color="#2a2873"/><stop offset="1" stop-color="#7a4a96"/></linearGradient><clipPath id="c"><rect width="64" height="64" rx="14"/></clipPath></defs>
+  <g clip-path="url(#c)">
+    <path fill="url(#n)" d="M0 0h64v64H0z"/>
+    <circle cx="33" cy="29" r="23" fill="#ffd58a"/><circle cx="25" cy="16" r="3" fill="#f3bd6a"/><circle cx="43" cy="19" r="2.2" fill="#f3bd6a"/><circle cx="48" cy="30" r="3" fill="#f3bd6a"/>
+    <!-- skyline with the Capitol dome -->
+    <path fill="#14163f" d="M0 64V54h7v-5h7v5h5v-3h6v-3h2c0-4 2-6 4.3-6.5V39h1.4v2.5C35 42 37 44 37 48h2v3h6v3h4V44l4-4 4 4v10h7v10z"/>
+    <!-- sleigh -->
+    <g stroke-linecap="round" stroke-linejoin="round">
+      <path fill="#fff1d6" stroke="#fff1d6" stroke-width="5" d="M12 20c3 0 4 2 5 5 1 2 3 3 6 3h9c5 0 7-3 8-8 3-1 6 0 7 3-1 9-5 14-13 14H23c-7 0-9-6-9-11 0-2-1-4-2-6zM15 42h30c4 0 6-2 6-5"/>
+      <path fill="#d8323c" d="M12 20c3 0 4 2 5 5 1 2 3 3 6 3h9c5 0 7-3 8-8 3-1 6 0 7 3-1 9-5 14-13 14H23c-7 0-9-6-9-11 0-2-1-4-2-6z"/>
+      <path fill="none" stroke="#1a1838" stroke-width="2.6" d="M15 42h30c4 0 6-2 6-5M23 37v5M36 37v5"/>
+      <path fill="#1f6b4a" d="M21 18h10v10H21z"/><path fill="#ffb648" d="M24.8 18h2.4v10h-2.4z"/>
+    </g>
+  </g>
+</svg>

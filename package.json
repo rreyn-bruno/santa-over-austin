@@ -1,0 +1,29 @@
+{
+  "name": "santa-over-austin",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Christmas Eve in the Live Music Capital of the World. A tiny browser game about delivering presents over Austin, Texas.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^6.0.0",
+    "@fontsource/shrikhand": "^5.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.188.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "~5.9",
+    "vite": "^6.4.6"
+  }
+}
