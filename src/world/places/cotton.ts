@@ -380,12 +380,11 @@ function namePlates(b: Builder) {
   const y = WALL - 0.02, z = 1.42, w = 5.0, h = 2.06;
   b.box(w + 0.14, h + 0.14, 0.16, CEDAR, { x: PORCH_X, y: y - 0.07, z, snow: 0.8, mat: 'wood' });
   b.sign('cottonGable', w, h, (g, pw, ph) => plate(g, pw, ph, 'Cotton', 'Street'), { x: PORCH_X, y, z: z + 0.05, glow: 0.36, ppu: 80 });
-  // two gooseneck lamps over it
+  // two gooseneck lamps over it, dark from above so nothing hides the name
   for (const s of [-1, 1]) {
     const lx = PORCH_X + s * 1.35;
     b.rod([lx, y + h, z - 0.05], [lx, y + h + 0.34, z + 0.3], 0.03, C.ink, { snow: 0, sides: 4 }).rod([lx, y + h + 0.34, z + 0.3], [lx, y + h + 0.24, z + 0.62], 0.03, C.ink, { snow: 0, sides: 4 });
-    b.cone(0.2, 0.17, 9, C.ink, { x: lx, y: y + h + 0.1, z: z + 0.66, snow: 0.6 }).bulb(lx, y + h + 0.08, z + 0.7, C.candle, 0.5, 0);
-    glow(b, lx, y + h - 0.35, z + 0.45, C.amber, 2.6, 0.16);
+    b.cone(0.2, 0.17, 9, C.ink, { x: lx, y: y + h + 0.1, z: z + 0.66, snow: 0.6 });
   }
 
   // yard sign by the fence
