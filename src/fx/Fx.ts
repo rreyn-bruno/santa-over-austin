@@ -66,7 +66,9 @@ export class Fx {
     this.aurora += ((boost ? 1 : 0) - this.aurora) * (1 - Math.exp(-dt * 5));
     // hovering Santa trails a whisper; full stardust from cruising speed
     const flow = Math.min(1, 0.2 + speed / 26);
-    this.wake.move(tail, this.aurora, flow * (1 + this.aurora * 0.15));
+    // the ribbon sinks as it ages, so a standing sleigh would hang a stripe under itself: it needs real speed to show
+    const go = Math.min(1, Math.max(0, (speed - 3) / 9));
+    this.wake.move(tail, this.aurora, flow * go * go * (3 - 2 * go) * (1 + this.aurora * 0.15));
     if (!fresh) {
       this.owed += dt * this.pool.density * flow * (95 + 120 * this.aurora);
       const mix = this.aurora > 0.35 ? AURORA_MIX : GOLD_MIX, w = 0.6 + this.aurora * 1.1, k = 0.1;

@@ -36,21 +36,21 @@ export class Minimap {
   private paintBase() {
     const g = this.base.getContext('2d')!, k = this.px / 2 / REACH;
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = '#2b2f78'; g.fillRect(0, 0, this.px, this.px);
+    g.fillStyle = '#0f1a33'; g.fillRect(0, 0, this.px, this.px);
     // map space: rotate the street grid by the camera yaw
     g.setTransform(COS * k, SIN * k, -SIN * k, COS * k, this.px / 2 - CX * k, this.px / 2 - CY * k);
     g.lineCap = 'round'; g.lineJoin = 'round';
     const path = (pts: readonly (readonly [number, number])[]) => { g.beginPath(); pts.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); };
     const lake = LAKE.map((l) => [l.x, l.z] as const);
-    path(lake); g.strokeStyle = '#8fc9f2'; g.lineWidth = 58; g.stroke();
-    path(lake); g.strokeStyle = '#3f79c4'; g.lineWidth = 46; g.stroke();
+    path(lake); g.strokeStyle = '#7f9cba'; g.lineWidth = 58; g.stroke();
+    path(lake); g.strokeStyle = '#2f5274'; g.lineWidth = 46; g.stroke();
     for (const r of ROADS) {
       if (r.kind === 'lane') continue;
       path(r.pts);
-      if (r.kind === 'highway') { g.strokeStyle = '#161a4d'; g.lineWidth = 27; g.stroke(); g.strokeStyle = '#d6779a'; g.lineWidth = 17; g.stroke(); }
-      else { g.strokeStyle = r.kind === 'avenue' ? '#fff1d6' : '#7176c4'; g.lineWidth = r.kind === 'avenue' ? 13 : 8; g.stroke(); }
+      if (r.kind === 'highway') { g.strokeStyle = '#0a1226'; g.lineWidth = 27; g.stroke(); g.strokeStyle = '#a9793f'; g.lineWidth = 17; g.stroke(); }
+      else { g.strokeStyle = r.kind === 'avenue' ? '#eadcc0' : '#4a5672'; g.lineWidth = r.kind === 'avenue' ? 13 : 8; g.stroke(); }
     }
-    path([[0, 108], [0, 172]]); g.strokeStyle = '#fff1d6'; g.lineWidth = 13; g.stroke();
+    path([[0, 108], [0, 172]]); g.strokeStyle = '#eadcc0'; g.lineWidth = 13; g.stroke();
   }
 
   draw(s: MapState, t: number) {
@@ -68,8 +68,8 @@ export class Minimap {
       const p = this.at(d.x, d.z, 0.9);
       if (d.special) {
         mark(...p, d.current ? 1.3 + 0.18 * Math.sin(t * 5) : 1);
-        g.strokeStyle = '#161a4d'; g.lineWidth = 3; g.stroke(HEART);
-        g.fillStyle = d.done || d.current ? '#ff5d6c' : d.locked ? '#e08ba6' : '#ff5d6c'; g.fill(HEART);
+        g.strokeStyle = '#0a1226'; g.lineWidth = 3; g.stroke(HEART);
+        g.fillStyle = d.done || d.current ? '#ff5d6c' : d.locked ? '#a8484f' : '#ff5d6c'; g.fill(HEART);
         continue;
       }
       if (d.current) {
@@ -83,8 +83,8 @@ export class Minimap {
         continue;
       }
       // a wrapped box with a bow
-      const paper = d.current ? '#d8323c' : '#fff1d6', ribbon = d.current ? '#ffd58a' : '#d8323c';
-      g.lineJoin = 'round'; g.strokeStyle = '#161a4d'; g.lineWidth = 3; g.stroke(BOX); g.stroke(BOW);
+      const paper = d.current ? '#d8323c' : '#eadcc0', ribbon = d.current ? '#ffd58a' : '#d8323c';
+      g.lineJoin = 'round'; g.strokeStyle = '#0a1226'; g.lineWidth = 3; g.stroke(BOX); g.stroke(BOW);
       if (d.current) { g.strokeStyle = '#ffd58a'; g.lineWidth = 1.4; g.stroke(BOX); }
       g.fillStyle = paper; g.fill(BOX);
       g.fillStyle = ribbon; g.fillRect(-1.1, -2.6, 2.2, 7.2); g.fill(BOW);
@@ -93,8 +93,8 @@ export class Minimap {
     mark(...this.at(s.x, s.z, 0.92), 1);
     g.rotate(CAMERA_YAW - s.heading);
     g.beginPath(); g.moveTo(0, -9.5); g.lineTo(6.5, 7); g.lineTo(0, 3.6); g.lineTo(-6.5, 7); g.closePath();
-    g.lineJoin = 'round'; g.strokeStyle = '#161a4d'; g.lineWidth = 4.5; g.stroke();
-    g.strokeStyle = '#fff1d6'; g.lineWidth = 2; g.stroke();
+    g.lineJoin = 'round'; g.strokeStyle = '#0a1226'; g.lineWidth = 4.5; g.stroke();
+    g.strokeStyle = '#eadcc0'; g.lineWidth = 2; g.stroke();
     g.fillStyle = '#d8323c'; g.fill();
   }
 }

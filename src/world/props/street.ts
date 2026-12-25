@@ -191,7 +191,7 @@ export const OUTLINES = {
   guitar: mirror([[0, 0], [0.15, 0.01], [0.23, 0.07], [0.25, 0.16], [0.2, 0.26], [0.14, 0.32], [0.16, 0.38], [0.18, 0.44], [0.14, 0.51], [0.04, 0.54], [0.035, 0.84], [0.07, 0.87], [0.07, 0.98], [0, 1]]),
   star: Array.from({ length: 10 }, (_, i): V2 => { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.21 : 0.5; return [Math.cos(a) * r, 0.5 + Math.sin(a) * r]; }),
   cactus: [[-0.11, 0], [-0.11, 0.3], [-0.3, 0.32], [-0.38, 0.42], [-0.38, 0.62], [-0.32, 0.67], [-0.26, 0.62], [-0.26, 0.47], [-0.11, 0.45], [-0.11, 0.92], [0, 1], [0.11, 0.92], [0.11, 0.6], [0.24, 0.62], [0.24, 0.78], [0.3, 0.83], [0.36, 0.78], [0.36, 0.56], [0.28, 0.47], [0.11, 0.45], [0.11, 0]],
-  sax: [[-0.5, 0.8], [-0.44, 0.86], [-0.33, 0.9], [-0.26, 1], [-0.13, 1], [-0.09, 0.9], [-0.02, 0.36], [0.05, 0.25], [0.13, 0.27], [0.16, 0.38], [0.15, 0.56], [0.06, 0.72], [0.56, 0.72], [0.44, 0.58], [0.4, 0.4], [0.36, 0.16], [0.22, 0.02], [0.02, 0], [-0.14, 0.1], [-0.2, 0.26], [-0.22, 0.84], [-0.32, 0.82], [-0.46, 0.76]],
+  sax: [[-0.439, 0.804], [-0.336, 0.887], [-0.222, 0.955], [-0.119, 0.985], [-0.029, 0.948], [0.017, 0.859], [0.043, 0.724], [0.074, 0.505], [0.107, 0.304], [0.135, 0.217], [0.165, 0.191], [0.194, 0.198], [0.221, 0.238], [0.236, 0.329], [0.23, 0.426], [0.2, 0.508], [0.157, 0.563], [0.623, 0.497], [0.566, 0.452], [0.51, 0.374], [0.464, 0.271], [0.409, 0.132], [0.286, 0.012], [0.105, 0.001], [-0.035, 0.113], [-0.075, 0.276], [-0.074, 0.495], [-0.067, 0.716], [-0.067, 0.841], [-0.081, 0.902], [-0.121, 0.925], [-0.198, 0.905], [-0.304, 0.837], [-0.421, 0.776]],
   bell: mirror([[0, 0.02], [0.08, 0.06], [0.1, 0.13], [0.4, 0.14], [0.38, 0.22], [0.27, 0.34], [0.24, 0.66], [0.15, 0.82], [0.05, 0.88], [0, 1]]),
 } satisfies Record<string, V2[]>;
 export type OutlineId = keyof typeof OUTLINES;
@@ -301,26 +301,26 @@ export function pricklyPear(b: Builder, x: number, z: number, s: number, rng: Rn
   };
   pad(0, 0, 0, 0.62, 0, 0); b.pop();
 }
-const COATS = [0x59606c, 0x93383a, 0x46597c, 0xa88a62, 0x436654, 0x74594c, 0x858d98, 0xac4a38, 0x426c6c] as const;
+const COATS = [0x8d95a4, 0xc23a3a, 0x5f7cb0, 0xd0a968, 0x4f8a68, 0xa67c64, 0xb9bfc8, 0xcc5a3e, 0x55908e] as const;
 const HAIR = [0x1e1712, 0x3a2618, 0x5e3f22, 0x7d756c] as const;
 const HEAD = new THREE.SphereGeometry(0.2, 8, 6);
 /** Townsperson in winter clothes, ~2 tall, facing +z. */
 export function folk(b: Builder, x: number, z: number, ry: number, rng: Rng, o: { y?: number; hat?: 'santa' | 'cowboy' | 'beanie'; sit?: boolean; s?: number } = {}) {
-  const coat = rng.pick(COATS), scarf = rng.pick([0x9c9484, C.berry, 0x8a6a34, 0x3f5a50, C.red]), skinC = rng.pick([0xdcae8a, 0xb07c56, 0x7c5238, 0xcb9a76]);
+  const coat = rng.pick(COATS), scarf = rng.pick([0xe0d6c0, C.berry, 0xd09a3c, 0x5f8a74, C.red]), skinC = rng.pick([0xdcae8a, 0xb07c56, 0x7c5238, 0xcb9a76]);
   const hat = o.hat ?? rng.pick(['santa', 'beanie', 'cowboy', 'beanie'] as const), size = rng();
   // The caller's rng also places scenery, so the finer details draw from a private one and never shift it.
-  const own = makeRng(Math.floor(size * 1e6)), hair = own.pick(HAIR), long = !o.sit && own() < 0.5, wool: P = { snow: 0, smooth: true, mat: 'cloth' }, jeans = own() < 0.6 ? 0x384660 : 0x4a4036;
-  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * (0.92 + size * 0.15));
+  const own = makeRng(Math.floor(size * 1e6)), hair = own.pick(HAIR), long = !o.sit && own() < 0.5, wool: P = { snow: 0, smooth: true, mat: 'cloth', glow: 0.16 }, jeans = own() < 0.6 ? 0x384660 : 0x4a4036;
+  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * (1.04 + size * 0.16));
   if (o.sit) b.box(0.36, 0.18, 0.62, jeans, { ...wool, y: 0.04, z: 0.28 }).box(0.34, 0.66, 0.17, jeans, { ...wool, y: -0.58, z: 0.54 });
   else for (const k of [-1, 1]) b.rod([k * 0.12, 0.06, 0], [k * 0.1, 0.78, 0], 0.075, jeans, { ...wool, mat: 'plain', r2: 0.1, sides: 6 }).box(0.13, 0.12, 0.28, 0x1c1613, { x: k * 0.13, z: 0.05, snow: 0, mat: 'plain' });
   b.push(0, o.sit ? -0.5 : 0, 0);
   // coat: flared hem, waist, shoulders, collar
   skin(b, [{ y: long ? 0.42 : 0.64, a: long ? 0.31 : 0.27, b: long ? 0.25 : 0.21 }, { y: 0.96, a: 0.235, b: 0.18 }, { y: 1.24, a: 0.285, b: 0.18 }, { y: 1.4, a: 0.22, b: 0.15 }, { y: 1.5, a: 0.1, b: 0.1 }], 9, coat, { ...wool, mat: 'plain' });
   const lift = own() < 0.18 ? 0.55 : 0; // now and then somebody points at the sky
-  const sleeve: P & { r2: number; sides: number } = { snow: 0, smooth: true, mat: 'plain', r2: 0.062, sides: 7 };
+  const sleeve: P & { r2: number; sides: number } = { snow: 0, glow: 0.16, smooth: true, mat: 'plain', r2: 0.062, sides: 7 };
   b.rod([-0.19, 1.35, 0], [-0.33, 0.86, 0.1], 0.082, coat, sleeve).rod([0.19, 1.35, 0], [0.33 + lift * 0.3, 0.86 + lift * 1.7, 0.1 + lift * 0.3], 0.082, coat, sleeve);
   b.cyl(0.13, 0.17, 0.14, 8, scarf, { ...wool, y: 1.41 }).box(0.1, 0.36, 0.04, scarf, { snow: 0, mat: 'cloth', x: 0.07, y: 1.1, z: 0.17, rx: -0.08 });
-  b.mesh(HEAD, (_x, y, hz) => (hz < 0.02 && y > -0.12 ? hair : skinC), { y: 1.68, sy: 1.16, sx: 0.92, snow: 0, smooth: true, mat: 'plain' });
+  b.mesh(HEAD, (_x, y, hz) => (hz < 0.02 && y > -0.12 ? hair : skinC), { y: 1.68, sy: 1.16, sx: 0.92, snow: 0, glow: 0.16, smooth: true, mat: 'plain' });
   if (hat === 'santa') b.cone(0.2, 0.42, 7, C.red, { ...wool, y: 1.77, z: -0.03, rz: 0.22, rx: -0.16 }).cyl(0.21, 0.215, 0.09, 8, 0xc9c4b8, { snow: 0, y: 1.74, mat: 'fur' }).sphere(0.055, 0xc9c4b8, { x: -0.09, y: 2.17, z: -0.1, detail: 0, snow: 0, mat: 'fur' });
   else if (hat === 'cowboy') b.cyl(0.36, 0.33, 0.045, 10, 0x5c4129, { ...wool, y: 1.79, sz: 1.12 }).cyl(0.13, 0.19, 0.2, 8, 0x5c4129, { ...wool, y: 1.82, sz: 1.1 });
   else b.cyl(0.1, 0.205, 0.2, 8, scarf, { ...wool, y: 1.77 }).cyl(0.21, 0.21, 0.08, 8, blend(scarf, 0x000000, 0.25), { ...wool, y: 1.73 });

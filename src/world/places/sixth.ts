@@ -4,7 +4,7 @@ import type { Surf } from '../../kit/shaders';
 import { makeRng, type Rng } from '../../core/rng';
 import { BULBS, C, WARM_BULBS } from '../../core/palette';
 import { FACE_CAMERA, SITES } from '../layout';
-import { awning, board, bulbFrame, candyCane, car, folk, garland, gift, haze, lamp, light, neon, OUTLINES, picnicTable, shopWindow, skin, snowman, strand, wisps, wreath, type OutlineId, type WindowScene } from '../props/street';
+import { awning, board, bulbFrame, candyCane, car, folk, garland, gift, haze, lamp, light, OUTLINES, picnicTable, shopWindow, skin, snowman, strand, wisps, wreath, type OutlineId, type WindowScene } from '../props/street';
 import { oak, xmasTree } from '../props/trees';
 import type { WorldCtx } from '../types';
 
@@ -94,9 +94,9 @@ function storefront(b: Builder, f: Front, rng: Rng) {
     b.lights([-w / 2 + 0.3, GF - 0.85, 2.68], [w / 2 - 0.3, GF - 0.85, 2.68], WARM_BULBS, { gap: 0.7, size: 0.5 });
   }
   board(b, `sixth-${f.name}`, w * 0.86, 1.35, f.nameBg, [{ t: f.name, px: 0.66, y: 0.73, color: f.nameCol }], { y: ny, z: 0.55, border: f.nameCol, glow: 0.4 });
-  // two gooseneck lamps over the board
-  for (const s of [-1, 1]) b.rod([s * w * 0.24, ny + 1.5, 0.4], [s * w * 0.24, ny + 1.75, 1.2], 0.035, IRON, { ...PAINT, sides: 3 }).cone(0.2, 0.22, 7, IRON, { ...PAINT, x: s * w * 0.24, y: ny + 1.58, z: 1.24 }).bulb(s * w * 0.24, ny + 1.56, 1.24, C.candle, 0.9, 0);
-  light(b, 0, ny + 0.9, 1.3, w * 0.42, C.amber, 0.26); b.pool(0, 2.4, w * 0.5, C.amber, 0.26, 0.3, 2.8);
+  // two small gooseneck lamps, high enough to stay clear of the lettering
+  for (const s of [-1, 1]) b.rod([s * w * 0.24, ny + 1.4, 0.4], [s * w * 0.24, ny + 2.12, 0.8], 0.035, IRON, { ...PAINT, sides: 3 }).cone(0.18, 0.2, 7, IRON, { ...PAINT, x: s * w * 0.24, y: ny + 1.92, z: 0.82 });
+  light(b, 0, ny + 0.9, 1.3, w * 0.42, C.amber, 0.34); b.pool(0, 2.4, w * 0.5, C.amber, 0.26, 0.3, 2.8);
 }
 const darker = (c: number, k: number) => ((((c >> 16) & 255) * k) << 16) | ((((c >> 8) & 255) * k) << 8) | ((c & 255) * k);
 
@@ -121,16 +121,21 @@ function lampOutline(b: Builder, id: OutlineId, s: number, z: number, gap: numbe
   const o = OUTLINES[id];
   o.forEach(([x, y], i) => { const [u, v] = o[(i + 1) % o.length]; b.lights([x * s, y * s, z], [u * s, v * s, z], WARM_BULBS, { gap, size, twinkle: 0.15 }); });
 }
-/** Big rooftop sign on a scaffold turned to the camera: painted sheet metal edged with lamps, or a single run of neon. */
-function roofSign(b: Builder, id: OutlineId, x: number, y: number, z: number, s: number, paint: number, inlay: number, tube?: number) {
+/** Big rooftop sign on a scaffold turned to the camera: painted sheet metal edged with lamps. */
+function roofSign(b: Builder, id: OutlineId, x: number, y: number, z: number, s: number, paint: number, inlay?: number) {
   b.push(x, y, z, FACE_CAMERA * 0.8);
   for (const k of [-1, 1]) b.rod([k * s * 0.22, -0.2, -0.3], [k * s * 0.22, s * 0.9, -0.3], 0.07, DARK, PAINT).rod([k * s * 0.22, s * 0.6, -0.3], [k * s * 0.22, -0.2, -1.6], 0.05, DARK, { ...PAINT, sides: 3 });
   for (const v of [0.15, 0.5, 0.8]) b.rod([-s * 0.26, s * v, -0.32], [s * 0.26, s * v, -0.32], 0.045, DARK, { ...PAINT, sides: 3 });
   b.extrude(OUTLINES[id].map(([px, py]): V2 => [px * s, py * s]), 0.14, paint, { z: -0.16, snow: 1, mat: 'plain', glow: 0.17 });
-  if (tube !== undefined) {
-    neon(b, OUTLINES[id], tube, { s, r: 0.075, z: 0.02, glow: 0.4 });
-    for (let i = 0; i < 5; i++) b.cyl(0.1, 0.1, 0.06, 7, 0xa8955c, { ...PAINT, x: (-0.155 + i * 0.012) * s, y: (0.78 - i * 0.12) * s, z: -0.02, rx: Math.PI / 2 });
-    haze(b, 0, s * 0.5, 0.1, s * 0.75, tube, 0.16);
+  if (inlay === undefined) {
+    // saxophone: key cups down the body, mouth of the bell, dark mouthpiece, small bulbs evenly round the edge
+    for (let i = 0; i < 6; i++) { const r = 0.024 + i * 0.0045; b.cyl(r * s, r * s, 0.06, 9, 0xe2c27c, { ...PAINT, x: (-0.012 + i * 0.008) * s, y: (0.75 - i * 0.092) * s, z: -0.06, rx: Math.PI / 2, glow: 0.12 }); }
+    b.cyl(0.036 * s, 0.036 * s, 0.06, 9, 0xe2c27c, { ...PAINT, x: 0.33 * s, y: 0.24 * s, z: -0.06, rx: Math.PI / 2, glow: 0.12 });
+    b.cyl(0.19 * s, 0.19 * s, 0.05, 16, 0x4a2c14, { ...PAINT, x: 0.389 * s, y: 0.523 * s, z: -0.06, rx: Math.PI / 2, sz: 0.2 });
+    b.rod([-0.425 * s, 0.793 * s, -0.08], [-0.33 * s, 0.855 * s, -0.08], 0.13, 0x17181a, { ...PAINT, r2: 0.17, sides: 6 });
+    const o = OUTLINES[id], gap = 0.62; let left = 0, k = 0;
+    o.forEach(([px, py], i) => { const [u, v] = o[(i + 1) % o.length], L = Math.hypot(u - px, v - py) * s; let d = left; for (; d < L; d += gap) b.bulb((px + ((u - px) * d) / L) * s, (py + ((v - py) * d) / L) * s, 0.03, WARM_BULBS[k++ % 3], 0.36, 0.15, (k * 0.37) % 1); left = d - L; });
+    light(b, 0, s * 0.45, 1.2, s * 0.55, C.amber, 0.45);
   } else {
     b.extrude(OUTLINES[id].map(([px, py]): V2 => [px * s * 0.68, (0.5 + (py - 0.5) * 0.78) * s]), 0.05, inlay, { ...PAINT, z: -0.05, glow: 0.17 });
     lampOutline(b, id, s, 0.03, 0.42, 0.5); light(b, 0, s * 0.5, 1.2, s * 0.5, C.amber, 0.24);
@@ -472,9 +477,9 @@ export default function sixth(ctx: WorldCtx) {
   for (const k of [-3, 3]) light(east, x0 + 95, 8, zN - 6.6 + k, 4, C.amber, 0.3);
   east.box(11.4, 0.2, 0.4, 0x9a9284, { mat: 'plaster', x: x0 + 92.1, y: 11.3, z: zN - 6.6, ry: Math.PI / 2 });
 
-  // rooftop signs: a lamp-lit guitar, a quiet blue saxophone, and the LIVE MUSIC arrow
+  // rooftop signs: a lamp-lit guitar, a brass saxophone edged with bulbs, and the LIVE MUSIC arrow
   roofSign(west, 'guitar', x0 + 13.5, GF + UF + 0.2, zN - 3.4, 6.6, 0xc8863c, 0x9c3428);
-  roofSign(east, 'sax', s.x + 16, GF + UF + 0.2, zN - 5.5, 6, 0x8a7440, 0, 0x7fb4d8);
+  roofSign(east, 'sax', s.x + 16, GF + UF + 0.2, zN - 5.5, 7, 0xb8822e);
   east.push(s.x + 32.8, GF + UF + 1.2, zN - 1.4, FACE_CAMERA * 0.5);
   for (const k of [-3.4, 3.4]) east.rod([k, -1.4, -0.3], [k, 4, -0.3], 0.1, DARK, { snow: 0 }).rod([k, 2.6, -0.3], [k, -1.4, -2.4], 0.07, DARK, { snow: 0 });
   board(east, 'sixth-livemusic', 8.6, 4.4, 0x181a20, [{ t: 'LIVE', px: 0.46, y: 0.45, neon: true, color: 0xff5a4a, font: 'sign' }, { t: 'MUSIC', px: 0.5, y: 0.89, neon: true, color: 0xffb648, font: 'sign' }], { glow: 0.5 });

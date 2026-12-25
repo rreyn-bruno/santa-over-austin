@@ -247,16 +247,17 @@ function craftsman(b: Builder, rng: Rng, k: Look) {
   if (rng() < k.f * 0.7) tubTree(b, -1.1, F, 3.7, 1.5, k.scheme);
 }
 
-/** Skinny new-build: charcoal or white two-storey volume, cedar entry box with a roof deck, very tasteful lights. */
+/** Skinny new-build: warm grey, cedar or pale stucco two-storey volume, contrasting entry box with a roof deck, very tasteful lights. */
 function modern(b: Builder, rng: Rng, k: Look) {
-  const dark = rng.chance(0.5), wall = dark ? 0x43474d : 0xb9b5ab, frame = 0x26282c, cedar = 0x84583a, L = { gap: 0.5, size: 0.45, twinkle: 0.15 };
+  const boards = rng.chance(0.5), timber = boards && !(k.wall & 1), asleep = k.up < 0.5;
+  const wall = timber ? 0xc09c76 : boards ? 0xb9b1a3 : 0xcfc6b4, entry = timber ? 0xcbc2b0 : 0x946644, frame = 0x4a4a4a, win = asleep ? 0xd0c8b8 : frame, skin: Surf = boards ? 'siding' : 'plaster', L = { gap: 0.5, size: 0.45, twinkle: 0.15 };
   b.box(8.6, 0.4, 8.4, 0x76787c, { z: -1, snow: 0.6 });
-  b.box(5, 6.2, 8, wall, { x: -1.7, y: 0.4, z: -1.2, mat: dark ? 'siding' : 'plaster' });
+  b.box(5, 6.2, 8, wall, { x: -1.7, y: 0.4, z: -1.2, mat: skin });
   // mono-pitch roof with a deep eave
-  b.loft([[-4.2, 6.6, 2.8], [0.8, 6.6, 2.8], [0.8, 6.6, -5.2], [-4.2, 6.6, -5.2]], [[-4.2, 7.6, 2.8], [0.8, 7.6, 2.8], [0.8, 6.65, -5.2], [-4.2, 6.65, -5.2]], wall, { cap: false, mat: dark ? 'siding' : 'plaster' });
+  b.loft([[-4.2, 6.6, 2.8], [0.8, 6.6, 2.8], [0.8, 6.6, -5.2], [-4.2, 6.6, -5.2]], [[-4.2, 7.6, 2.8], [0.8, 7.6, 2.8], [0.8, 6.65, -5.2], [-4.2, 6.65, -5.2]], wall, { cap: false, mat: skin });
   b.pushR(-1.7, 7.12, -1.15, -0.118, 0, 0).box(5.7, 0.22, 9, frame, { snow: 0, mat: 'metal' }).box(5.35, 0.2, 8.6, C.snow, { y: 0.22 }).pop();
-  // cedar entry volume and deck
-  b.box(3.4, 3.3, 6.2, cedar, { x: 2.4, y: 0.4, z: -1.3, mat: 'wood' }).box(3.7, 0.24, 6.6, frame, { x: 2.45, y: 3.7, z: -1.25 });
+  // entry volume and deck
+  b.box(3.4, 3.3, 6.2, entry, { x: 2.4, y: 0.4, z: -1.3, mat: timber ? 'plaster' : 'wood' }).box(3.7, 0.24, 6.6, frame, { x: 2.45, y: 3.7, z: -1.25 });
   for (const [x, z, w, d] of [[2.4, 1.95, 3.5, 0.06], [4.2, -1.25, 0.06, 6.4]] as const) b.box(w, 0.08, d, frame, { x, y: 4.85, z, snow: 1 }).box(w, 0.05, d, frame, { x, y: 4.4, z, snow: 0 });
   for (const [x, z] of [[0.95, 1.95], [4.2, 1.95], [4.2, -1.2], [4.2, -4.4]]) b.box(0.08, 1, 0.08, frame, { x, y: 3.95, z, snow: 0 });
   // cantilevered canopy, recessed glowing entry
@@ -265,11 +266,12 @@ function modern(b: Builder, rng: Rng, k: Look) {
   miniWreath(b, 1.7, 2, 1.96, 0.34);
   steps(b, 2, 3.2, 3, 0.4, 1);
   // big picture windows
-  sash(b, rng, -1.7, 1, 2.8, 0, 3.4, 2, frame, { lit: k.up }); sash(b, rng, -2.6, 4.3, 2.8, 0, 1.7, 2, frame, { lit: k.up * 0.7 }); sash(b, rng, -0.35, 4.3, 2.8, 0, 1.2, 2, frame, { lit: k.up * 0.6 });
+  sash(b, rng, -1.7, 1, 2.8, 0, 3.4, 2, win, { lit: k.up }); sash(b, rng, -2.6, 4.3, 2.8, 0, 1.7, 2, win, { lit: k.up * 0.7 }); sash(b, rng, -0.35, 4.3, 2.8, 0, 1.2, 2, win, { lit: k.up * 0.6 });
   if (k.up > 0.5) windowTree(b, -2.6, 1.02, 2.9, 1.15);
-  sash(b, rng, 0.8, 4.7, -2.4, Math.PI / 2, 2.2, 1.2, frame, { lit: k.up * 0.7 });
-  sash(b, rng, -1.7, 1, -5.2, Math.PI, 2.6, 1.8, frame, { lit: k.up * 0.8 }); sash(b, rng, -1.7, 4.3, -5.2, Math.PI, 1.8, 1.4, frame, { lit: k.up * 0.5 });
-  if (k.lamp) b.box(0.3, 0.06, 0.3, C.candle, { x: 2.4, y: 3.0, z: 2.5, glow: 0.8 }).bulb(2.4, 2.9, 2.7, C.candle, 1.5, 0).pool(2.4, 2.9, 2.9, C.amber, 0.42, 0.42);
+  sash(b, rng, 0.8, 4.7, -2.4, Math.PI / 2, 2.2, 1.2, win, { lit: k.up * 0.7 });
+  sash(b, rng, -1.7, 1, -5.2, Math.PI, 2.6, 1.8, win, { lit: k.up * 0.8 }); sash(b, rng, -1.7, 4.3, -5.2, Math.PI, 1.8, 1.4, win, { lit: k.up * 0.5 });
+  // the canopy lamp stays on all night, turned down once everyone is in bed
+  b.box(0.3, 0.06, 0.3, C.candle, { x: 2.4, y: 3.0, z: 2.5, glow: asleep ? 0.45 : 0.8 }).bulb(2.4, 2.9, 2.7, C.candle, asleep ? 1 : 1.5, 0).pool(2.4, 2.9, 2.9, C.amber, asleep ? 0.26 : 0.42, 0.42);
   if (rng() < k.f * 1.2) { b.lights([-4.5, 7.55, 3.4], [1.1, 7.55, 3.4], WARM_BULBS, L); b.lights([0.95, 5.05, 2.05], [4.25, 5.05, 2.05], WARM_BULBS, L).lights([4.3, 5.05, 2], [4.3, 5.05, -4.4], WARM_BULBS, L); }
   if (rng() < k.f * 1.2) tubTree(b, 2.7, 4, -0.6, 2.3, WARM_BULBS);
 }

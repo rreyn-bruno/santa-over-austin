@@ -198,7 +198,7 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
         if (wet > 0.02) { // lamps, windows and a breath of sky lying in the wet road
           vec3 V = normalize(vWPos - cameraPosition), R = reflect(V, normalize(vec3((sml.y + tiny.y * 0.7) * 0.030, 1.0, (sml.z + tiny.z * 0.7) * 0.030)));
           R.y = max(R.y, 0.06); float fr = 0.05 + 0.95 * pow(1.0 - max(0.0, -V.y), 5.0);
-          gWet = (kitMirror(vWPos, R / max(0.3, length(R.xz)), 2.0 + tiny.x * 1.8, 3.0, 2.2) * (0.13 + 0.12 * tr) + vec3(0.022, 0.040, 0.078) * (fr + 0.05)) * wet * (0.55 + 0.9 * tiny.x * sml.x);
+          gWet = (kitMirror(vWPos, R / max(0.3, length(R.xz)), 2.0 + tiny.x * 1.8 * fine, 3.0, 2.2) * vec3(0.92, 1.0, 1.22) * (0.03 + 0.12 * tr) + vec3(0.022, 0.040, 0.078) * (fr + 0.05)) * wet * (0.55 + 0.9 * mix(0.5, tiny.x, fine) * sml.x);
         }
         diffuseColor.rgb = col;
         float wild = (1.0 - road) * (1.0 - paved * 0.9) * (1.0 - plaza * 0.7);`)

@@ -139,7 +139,7 @@ void main(){
     vec3 warm = mix(vC.rgb, vec3(1.0, 0.66, 0.34), 0.35);
     float k = (rim * mix(0.42, 0.62, hot) + disc * mix(0.05, 0.17, hot) * (1.0 + near) + in1 * 0.45) * breath * (1.0 + 0.35 * sp);
     c = warm * k; a = min(0.35, k * 0.30);
-    float edge0 = smoothstep(0.030 + aa, 0.018 - aa * 0.3, abs(d - 0.105)) * (1.0 - hot) * 0.35; c += vec3(0.62, 0.74, 0.92) * edge0; a += edge0 * 0.4; // frosted rim while it waits its turn
+    float edge0 = smoothstep(0.030 + aa, 0.018 - aa * 0.3, abs(d - 0.105)) * (1.0 - hot) * 0.10; c += vec3(1.0, 0.74, 0.44) * edge0; a += edge0 * 0.3; // thin candle-coloured rim while it waits its turn
     float edge = smoothstep(1.7, 1.35, r); c *= edge; a *= edge;
   }
   gl_FragColor = vec4(c * vC.a * uGlow * haze, a * vC.a * haze);

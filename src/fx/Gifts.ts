@@ -63,7 +63,7 @@ export class Gifts {
   /** Height of a unit-scale gift's body centre above its base. */
   private mid = 0.4;
   constructor() {
-    const makes = [(b: Builder) => parcel(b, 0x8e1a22, 0xe6d9b8, false), (b: Builder) => parcel(b, 0xc99438, 0x96151d, true), (b: Builder) => groundWreath(b, false), (b: Builder) => groundWreath(b, true)];
+    const makes = [(b: Builder) => parcel(b, 0xb3242c, 0xf0e4c4, false), (b: Builder) => parcel(b, 0xc99438, 0x96151d, true), (b: Builder) => groundWreath(b, false), (b: Builder) => groundWreath(b, true)];
     this.meshes = makes.map((make) => {
       const b = new Builder(); b.actorish = true; make(b);
       const mesh = new THREE.InstancedMesh((b.build({ actor: true }).children[0] as THREE.Mesh).geometry, actorMaterial, CAP);

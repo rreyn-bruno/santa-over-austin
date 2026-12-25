@@ -21,7 +21,7 @@ function batGeometry(): THREE.BufferGeometry {
     const n = g.index ? g.toNonIndexed() : g, a = n.attributes.position;
     for (let i = 0; i < a.count; i += 3) tri(hex, ...[0, 1, 2].map((k) => [a.getX(i + k), a.getY(i + k), a.getZ(i + k)]));
   };
-  const fur = 0x8a6248, fur2 = 0xa67c5c, skin = 0x5f4438, skin2 = 0x7a5846;
+  const fur = 0x62483a, fur2 = 0x7a5a48, skin = 0x3e2f28, skin2 = 0x524037;
   solid(new THREE.IcosahedronGeometry(0.25, 1).scale(1, 0.9, 1.7), fur);
   solid(new THREE.IcosahedronGeometry(0.235, 1).translate(0, 0.12, 0.46), fur2);
   solid(new THREE.ConeGeometry(0.05, 0.45, 4).rotateX(-1.7).translate(0, -0.02, -0.6), skin); // the free tail
@@ -29,15 +29,15 @@ function batGeometry(): THREE.BufferGeometry {
     solid(new THREE.ConeGeometry(0.11, 0.26, 4).rotateZ(-s * 0.6).translate(s * 0.23, 0.27, 0.42), fur);
     solid(new THREE.IcosahedronGeometry(0.045, 0).translate(s * 0.1, 0.17, 0.67), 0x0c0b0d);
     // scalloped membrane: shoulder, wrist, tip, two trailing points, hip
-    const S = [s * 0.16, 0.05, 0.3, 0], W = [s * 0.66, 0.05, 0.5, 0.5], T = [s * 1.24, 0.05, 0.12, 1], A = [s * 0.9, 0.05, -0.3, 0.72], M = [s * 0.74, 0.05, -0.12, 0.58], B = [s * 0.46, 0.05, -0.42, 0.34], H = [s * 0.13, 0.05, -0.36, 0];
+    const S = [s * 0.16, 0.05, 0.3, 0], W = [s * 0.74, 0.05, 0.54, 0.5], T = [s * 1.5, 0.05, 0.08, 1], A = [s * 1.06, 0.05, -0.4, 0.72], M = [s * 0.86, 0.05, -0.06, 0.58], B = [s * 0.54, 0.05, -0.52, 0.34], H = [s * 0.13, 0.05, -0.36, 0];
     const f = (hex: number, a: number[], b: number[], d: number[]) => (s > 0 ? tri(hex, a, b, d) : tri(hex, a, d, b));
     f(skin2, W, T, A); f(skin, W, A, M); f(skin2, W, M, B); f(skin, S, W, B); f(skin2, S, B, H);
   }
   // hat, tipped back at a jaunty angle
   const hat = (g: THREE.BufferGeometry) => g.rotateX(-0.42).rotateZ(0.16).translate(0.02, 0.33, 0.42);
-  solid(hat(new THREE.CylinderGeometry(0.23, 0.25, 0.1, 7)), 0xcfc6b8);
-  solid(hat(new THREE.ConeGeometry(0.2, 0.52, 7).translate(0, 0.29, 0)), 0xc8222b);
-  solid(hat(new THREE.IcosahedronGeometry(0.105, 0).translate(0, 0.58, 0)), 0xcfc6b8);
+  solid(hat(new THREE.CylinderGeometry(0.19, 0.21, 0.085, 7)), 0xcfc6b8);
+  solid(hat(new THREE.ConeGeometry(0.165, 0.43, 7).translate(0, 0.24, 0)), 0xb01f27);
+  solid(hat(new THREE.IcosahedronGeometry(0.085, 0).translate(0, 0.48, 0)), 0xcfc6b8);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));

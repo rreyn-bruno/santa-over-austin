@@ -82,7 +82,7 @@ function water(ctx: WorldCtx) {
         // the moon's broken path
         vec2 az = normalize(p - cameraPosition.xz), fw = normalize(uFocus.xz - cameraPosition.xz);
         float cr = fw.x * az.y - fw.y * az.x, path = exp(-pow((cr + 0.27) / 0.085, 2.0)), gl = wNoise(p * vec2(2.6, 6.4) + vec2(-t * 0.5, t * 0.8) + b.yz * 0.5).x * 0.62 + b.x * 0.38;
-        col += vec3(0.62, 0.74, 0.92) * (smoothstep(0.64, 0.86, gl) * (path * 0.36 + 0.010) + path * 0.016) * (0.35 + 0.65 * calm);
+        col += vec3(0.62, 0.74, 0.92) * (smoothstep(0.52, 0.92, gl) * (path * 0.20 + 0.006) * (1.0 - smoothstep(0.25, 1.1, fwidth(p.y) * 6.4) * 0.75) + path * 0.026) * (0.35 + 0.65 * calm);
 
         // broken shelf ice against the bank: real plates with black water between, powdered with snow nearer the shore
         float s = vShore.x;

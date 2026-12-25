@@ -15,6 +15,7 @@ import { CameraRig, type Shot } from './CameraRig';
 import { CRUISE, Flight } from './Flight';
 import { Input } from './Input';
 import { save, store } from './save';
+import { TitleDogs } from './TitleDogs';
 import { Sleigh } from './Sleigh';
 
 type Mode = 'title' | 'play' | 'special' | 'ending';
@@ -59,7 +60,7 @@ export class Game {
     // soft shadow that tells you exactly where Santa is over the ground
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d')!, gr = g.createRadialGradient(32, 32, 4, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(0,1,4,0.75)'); gr.addColorStop(1, 'rgba(0,1,4,0)');
+    gr.addColorStop(0, 'rgba(3,7,18,0.58)'); gr.addColorStop(0.45, 'rgba(3,7,18,0.30)'); gr.addColorStop(1, 'rgba(3,7,18,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     this.shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(7, 17).rotateX(-Math.PI / 2),
@@ -73,6 +74,7 @@ export class Game {
       restart: () => this.start(),
       toggleSound: () => this.sound(!save.sound), deliver: () => this.deliver(),
     });
+    this.titleDogs = new TitleDogs(uiRoot); engine.scene.add(this.titleDogs.group);
     this.input = new Input(this.ui.touch);
     this.input.onDeliver = () => this.deliver();
     this.input.onEscape = () => { if (this.mode === 'play') this.pause(!this.paused); };
@@ -114,6 +116,7 @@ export class Game {
   private enter(m: Mode) { this.mode = m; this.modeT = 0; this.input.clear(); this.input.enabled = m === 'play'; }
 
   private title() {
+    this.titleDogs.group.visible = true;
     this.paused = false; this.ui.showPause(false); this.ui.cinematic(false); this.ui.special(false);
     bus.emit('reset', undefined);
     this.fx.fireworks(false); this.fx.setMarkers([]); this.fx.setStars([]);
@@ -136,7 +139,7 @@ export class Game {
     this.fx.setStars(this.stars.map((s) => s.p));
     this.flight.reset(START.x, START.z, START.heading);
     this.flight.speed = CRUISE;
-    this.sleigh.wave(false);
+    this.sleigh.wave(false); this.titleDogs.group.visible = false;
     this.enter('play');
     this.lead.set(0, 0, 0);
     // open wide on the skyline and swoop down to Santa
@@ -248,6 +251,7 @@ export class Game {
     shared.uCut.value.copy(bendPoint(V.copy(f.pos))).applyMatrix4(this.engine.camera.matrixWorldInverse);
     shared.uCutRadius.value = this.mode === 'play' ? 10 : 0;
 
+    this.titleDogs.update(dt, this.t, this.engine.camera, f.pos);
     fr.t = this.t; fr.dt = dt; fr.low = this.engine.quality === 0;
     this.world.update(fr);
     this.fx.update(fr);
@@ -258,6 +262,7 @@ export class Game {
     if (draw) this.engine.render(this.focus, dt);
   }
   private fadeTo = 0;
+  private titleDogs: TitleDogs;
   private focus = new THREE.Vector3();
 
   /** Portrait phones need more distance to see enough of the city either side. */

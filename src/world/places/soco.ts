@@ -62,10 +62,14 @@ export function roofKit(b: Builder, w: number, d: number, y: number, flip = 1, l
 export function parapet(b: Builder, w: number, d: number, y: number, color: number, mat: Surf, trim: number, h = 0.9) {
   for (const [a, c, x, z] of [[w + 0.3, 0.42, 0, d / 2 - 0.06], [w + 0.3, 0.42, 0, -d / 2 + 0.06], [0.42, d - 0.5, w / 2 - 0.06, 0], [0.42, d - 0.5, -w / 2 + 0.06, 0]]) b.box(a, h, c, color, { x, y, z, mat }).box(a + 0.2, 0.13, c + 0.2, trim, { x, y: y + h, z, mat: 'metal' });
 }
-/** Gooseneck sign lamp at (x, y, z) reaching out toward +z: arm, enamel shade, small warm bulb. */
+/**
+ * Gooseneck sign lamp at (x, y, z), hooked toward +z: thin arm and a small enamel shade. It stands high and close to the wall so that
+ * from the game camera it never crosses the lettering below; the lamp itself is only seen from underneath, and flood() does the lighting.
+ */
 export function gooseneck(b: Builder, x: number, y: number, z: number, reach = 1.2, shade: number = 0x1f3a30, power = 1) {
-  b.rod([x, y, z], [x, y + 0.6, z + reach * 0.55], 0.05, STEEL, { snow: 0, sides: 4 }).rod([x, y + 0.6, z + reach * 0.55], [x, y + 0.42, z + reach], 0.05, STEEL, { snow: 0, sides: 4 });
-  b.cone(0.44, 0.4, 10, shade, { x, y: y + 0.12, z: z + reach, rx: -0.3, mat: 'gloss', smooth: true }).bulb(x, y + 0.1, z + reach + 0.04, C.candle, 1.05 * power, 0).halo(x, y, z + reach, C.candle, 2.4, 0.22 * power);
+  const r = Math.min(0.5, 0.22 + reach * 0.16), h = y + 0.72;
+  b.rod([x, y - 0.1, z], [x, h + 0.34, z + 0.06], 0.04, STEEL, { snow: 0, sides: 4 }).rod([x, h + 0.34, z + 0.06], [x, h + 0.2, z + r], 0.04, STEEL, { snow: 0, sides: 4 });
+  b.cone(0.25, 0.26, 10, shade, { x, y: h, z: z + r, mat: 'gloss', smooth: true, snow: 0.3 }).cyl(0.15, 0.15, 0.02, 8, C.candle, { x, y: h - 0.02, z: z + r, snow: 0, glow: 0.4 * power });
 }
 /** Wire star traced in small warm lamps, the kind a city works crew hangs. s = height. */
 export function lampStar(b: Builder, s: number, z = 0, size = 0.55, colors: readonly number[] = WARM_BULBS) {
@@ -215,7 +219,7 @@ const shadeOf = (c: number, k: number) => (Math.min(255, ((c >> 16) & 255) * k) 
 /** Rooftop scaffold legs for a sign w wide whose base sits h above the roof. */
 function legs(b: Builder, w: number, h: number) { for (const s of [-1, 0, 1]) b.rod([s * w * 0.36, -h, -0.25], [s * w * 0.36, 0.4, -0.25], 0.09, STEEL, { snow: 0 }).rod([s * w * 0.36, 0.2, -0.25], [s * w * 0.36, -h, -1.8], 0.06, STEEL, { snow: 0, sides: 3 }); b.rod([-w * 0.36, -h * 0.5, -0.25], [w * 0.36, -h * 0.5, -0.25], 0.05, STEEL, { snow: 0, sides: 3 }); }
 /** Row of gooseneck lamps over the top edge of a w x h board. */
-function overLamps(b: Builder, w: number, h: number, n: number) { for (let i = 0; i < n; i++) gooseneck(b, (w * 0.72 * (i / (n - 1) - 0.5)), h + 0.1, 0, 1.15); flood(b, 0, h * 0.7, 1.6, w * 0.34, WARMWHITE, 0.34); }
+function overLamps(b: Builder, w: number, h: number, n: number) { for (let i = 0; i < n; i++) gooseneck(b, (w * 0.72 * (i / (n - 1) - 0.5)), h + 0.1, 0, 1.15); flood(b, 0, h * 0.7, 1.6, w * 0.34, WARMWHITE, 0.5); }
 
 function bootShop(ctx: WorldCtx, b: Builder) {
   shop(b, { x: -21.5, z: 211, w: 21, d: 17, h: 5.4, wall: 0x9e5c46, mat: 'brick', trim: 0x4b3527, accent: OX, scene: 'boots', side: 1 });
@@ -324,7 +328,7 @@ function motel(ctx: WorldCtx, b: Builder, rng: Rng) {
   b.rod([-1.4, 0.8, 0], [-2.3, 14.6, 0], 0.2, 0x8d8474, { snow: 0, mat: 'metal', smooth: true, sides: 8 }).rod([1.5, 0.8, 0], [2.5, 12.2, 0], 0.2, 0x8d8474, { snow: 0, mat: 'metal', smooth: true, sides: 8 });
   b.extrude([[-6.4, 0.3], [4.4, 0], [6.2, 2], [4.8, 3.6], [-5, 3.9], [-4.3, 2.1]], 0.8, 0x2f6468, { y: 8.1, z: 0.1, mat: 'gloss' });
   neon(b, [[-6.1, 0.48], [4.25, 0.2], [5.85, 2], [4.65, 3.4], [-4.6, 3.68], [-3.95, 2.1]], 0xa9d6c4, { y: 8.1, z: 0.56, r: 0.05, glow: 0.36 });
-  b.sign('soco-silverstar', 8.6, 2.7, (g, W, H) => { g.fillStyle = '#1b3336'; g.fillRect(0, 0, W, H); neonText(g, 'Silver Star', W / 2, H * 0.72, W * 0.94, H * 0.8, 0xf0dcb4); }, { x: 0.35, y: 8.68, z: 0.5, glow: 0.34, ppu: 36 });
+  b.sign('soco-silverstar', 8.6, 2.7, (g, W, H) => { g.fillStyle = '#1b3336'; g.fillRect(0, 0, W, H); neonText(g, 'Silver Star', W / 2, H * 0.72, W * 0.94, H * 0.8, 0xd9b67e); }, { x: 0.35, y: 8.68, z: 0.5, glow: 0.25, ppu: 36 });
   [...'MOTEL'].forEach((ch, i) => { const x = -4.4 + i * 2.2, y = 5.4 + Math.abs(i - 2) * 0.12; b.cyl(1.08, 1.08, 0.5, 20, OX, { x, y: y + 1.05, z: -0.1, rx: Math.PI / 2, mat: 'gloss' }).sign(`soco-m-${ch}`, 1.9, 1.9, (g, W, H) => { g.fillStyle = '#d9cbae'; g.beginPath(); g.arc(W / 2, H / 2, W * 0.49, 0, 7); g.fill(); g.fillStyle = '#6e1b20'; g.textAlign = 'center'; g.font = `700 ${H * 0.86}px "Barlow Condensed"`; g.fillText(ch, W / 2, H * 0.8); }, { x, y: y + 0.1, z: 0.4, glow: 0.26, ppu: 36 }); });
   b.push(-2.3, 15, 0.1); for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283, r = i % 2 ? 1.7 : 2.6; b.rod([0, 0, 0], [Math.cos(a) * r, Math.sin(a) * r, 0], 0.09, BRASS, { r2: 0.03, sides: 4, mat: 'metal' }).bulb(Math.cos(a) * r, Math.sin(a) * r, 0.1, C.candle, 0.7, 0.4, i / 12); } b.sphere(0.6, 0xffb85a, { glow: 0.32, smooth: true }); b.pop();
   board(b, 'soco-inn', 7.2, 1.5, 0x17161c, [{ t: 'ROOM AT THE INN', px: 0.7, y: 0.76, neon: true, color: 0xf0402c, font: 'sign' }], { y: 3.2, z: 0.2, glow: 0.4 });
@@ -368,9 +372,9 @@ function feedStore(ctx: WorldCtx, b: Builder, rng: Rng) {
   // sliding barn door on its rail, loading dock
   b.box(3.4, 3.3, 0.16, 0x7a6044, { x: -1.8, z: 5.66, snow: 0, mat: 'wood' }).box(7.2, 0.14, 0.16, STEEL, { x: -0.6, y: 3.36, z: 5.68, snow: 0.5 }).rod([-3.4, 0.2, 5.78], [-0.2, 3.2, 5.78], 0.09, 0x3d2f22, { sides: 4, snow: 0, mat: 'wood' }); wreath(b, -1.8, 1.9, 5.84, 0.6);
   b.box(8, 0.5, 1.7, 0x7a6044, { x: -1.8, z: 6.5, mat: 'wood', snow: 0.8 });
-  board(b, 'soco-feed', 17.2, 1.7, 0xd0bf9a, [{ t: 'FEED · SEED · SLEIGH REPAIR', px: 0.72, y: 0.76, color: 0x57191d, font: 'sign' }], { y: 3.85, z: 5.8, glow: 0.24, back: 0x3a2a20 });
-  b.push(0, 5.45, 5.7); for (const x of [-6, -2, 2, 6]) gooseneck(b, x, 0, 0, 1.2, 0x5c181c); b.pop();
-  b.lights([-10, 5.0, 6.3], [10, 5.0, 6.3], WARM_BULBS, { gap: 1.0, size: 0.5, twinkle: 0.25 }).pool(0, 7.5, 8, C.amber, 0.26, 0.14, 3).pop();
+  board(b, 'soco-feed', 17.2, 1.7, 0xd0bf9a, [{ t: 'FEED · SEED · SLEIGH REPAIR', px: 0.72, y: 0.76, color: 0x57191d, font: 'sign' }], { y: 4.3, z: 6.5, glow: 0.28, back: 0x3a2a20 }); // hung clear of the eave
+  b.push(0, 5.95, 6.35); for (const x of [-6, -2, 2, 6]) gooseneck(b, x, 0, 0, 1.2, 0x5c181c); b.pop(); for (const x of [-4.4, 4.4]) flood(b, x, 4.8, 8, 4, WARMWHITE, 0.5);
+  b.lights([-10, 4.02, 6.62], [10, 4.02, 6.62], WARM_BULBS, { gap: 1.0, size: 0.5, twinkle: 0.25 }).pool(0, 7.5, 8, C.amber, 0.26, 0.14, 3).pop();
   ctx.solid(-22, 316, 20, 12, 8.6); oak(b, -10.6, 309.4, 0.75, rng, { wrapped: true });
 }
 
@@ -381,11 +385,16 @@ function eastSide(ctx: WorldCtx, b: Builder, rng: Rng) {
   ctx.solid(22, 206, 20, 10.5, 5.4);
 
   // record shop with a love note on its south wall
-  shop(b, { x: 21.5, z: 247.6, w: 19, d: 11, h: 5, wall: 0xa4b19c, mat: 'plaster', trim: 0x3d655d, accent: 0x3d655d, scene: 'records', side: -1, south: 'none' });
-  b.sign('soco-queso', 13.5, 3.7, (g, W, H) => {
-    g.strokeStyle = '#b81f2c'; g.fillStyle = '#b81f2c'; g.textAlign = 'center'; g.save(); g.translate(W / 2, H * 0.44); g.rotate(-0.045); g.font = `italic ${H * 0.4}px Shrikhand`; g.fillText('you had me', 0, 0, W * 0.94); g.restore();
+  shop(b, { x: 21.5, z: 247.6, w: 19, d: 11, h: 5, wall: 0xcdc1a2, mat: 'plaster', trim: 0x3d655d, accent: 0x3d655d, scene: 'records', side: -1, south: 'none' });
+  b.sign('soco-queso', 13.5, 3.7, (out, W, H) => {
+    // painted straight on the wall: aged on its own sheet so the plaster shows between the letters
+    const sheet = document.createElement('canvas'), mask = document.createElement('canvas'); sheet.width = mask.width = Math.ceil(W); sheet.height = mask.height = Math.ceil(H);
+    const g = mask.getContext('2d')!, s = sheet.getContext('2d')!;
+    g.fillStyle = '#8f2a26'; g.textAlign = 'center'; g.save(); g.translate(W / 2, H * 0.44); g.rotate(-0.045); g.font = `italic ${H * 0.4}px Shrikhand`; g.fillText('you had me', 0, 0, W * 0.94); g.restore();
     g.save(); g.translate(W * 0.5, H * 0.9); g.rotate(-0.045); g.font = `italic ${H * 0.44}px Shrikhand`; g.fillText('at queso', -W * 0.06, 0, W * 0.8); g.beginPath(); const u = H * 0.13, x = W * 0.28, y = -H * 0.17; g.moveTo(x, y + u); g.bezierCurveTo(x - u * 1.8, y - u * 0.2, x - u * 0.8, y - u * 1.4, x, y - u * 0.5); g.bezierCurveTo(x + u * 0.8, y - u * 1.4, x + u * 1.8, y - u * 0.2, x, y + u); g.fill(); g.restore();
-  }, { x: 23.6, y: 0.95, z: 253.13, glow: 0.13, ppu: 32 });
+    s.fillStyle = '#8f2a26'; s.fillRect(0, 0, W, H); aged(s, W, H, { dark: 0.08, grey: 0.2, courses: 14 }); s.globalCompositeOperation = 'destination-in'; s.drawImage(mask, 0, 0);
+    out.drawImage(sheet, 0, 0);
+  }, { x: 23.6, y: 0.95, z: 253.13, glow: 0.05, ppu: 32 });
   for (const x of [18.6, 23.6, 28.6]) gooseneck(b, x, 5.3, 253.3, 1.4); flood(b, 26, 3.2, 255.6, 4.2, WARMWHITE, 0.9); flood(b, 20.4, 3.2, 255.6, 4.2, WARMWHITE, 0.9); b.pool(22.5, 255.4, 6, C.amber, 0.2, 0.14, 2.6); folk(b, 26.6, 254.8, 3.4, rng); folk(b, 14.6, 255.2, 0.3, rng, { hat: 'cowboy' });
   ctx.solid(21.5, 247.6, 19, 11, 6);
 
@@ -413,7 +422,7 @@ function eastSide(ctx: WorldCtx, b: Builder, rng: Rng) {
   b.cyl(0.6, 0.75, 0.6, 14, BRASS, { y: 5.6, mat: 'metal', smooth: true }).torus(0.42, 0.09, BRASS, { y: 6.5, segs: 14, snow: 0, mat: 'metal', smooth: true }); flood(b, 0, 3.6, 3.6, 3.2, WARMWHITE, 2.4); b.pop();
   // the light it throws about the roof
   for (let i = 0; i < 12; i++) { const a = i * 2.4, r = 3.5 + (i % 4) * 1.5; b.pool(24.6 + Math.cos(a) * r * 0.9, 280 + Math.sin(a) * r * 0.5, 0.55, i % 3 ? 0xfff0d8 : 0xffd9a0, 0.6, 4.86); }
-  b.push(17.6, 6, 287.2); board(b, 'soco-costume', 10.4, 2, 0x1c1720, [{ t: 'All Is Bright', px: 0.66, y: 0.72, color: 0xf2dcb8, neon: true }], { border: BRASS, glow: 0.38, back: STEEL }); legs(b, 10.4, 0.3); b.pop();
+  b.push(17.6, 6, 287.2); board(b, 'soco-costume', 10.4, 2, 0x1c1720, [{ t: 'All Is Bright', px: 0.66, y: 0.72, color: 0xdcb277, neon: true }], { border: BRASS, glow: 0.28, back: STEEL }); legs(b, 10.4, 0.3); b.pop();
   ctx.solid(22, 281, 19.5, 12, 5.6); ctx.solid(24.6, 280, 5.4, 5.4, 11.4);
 
   // chrome diner

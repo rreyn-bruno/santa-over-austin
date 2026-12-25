@@ -188,9 +188,9 @@ export default function traffic(ctx: WorldCtx) {
         float u = clamp((x - 0.62) / 0.38, 0.0, 1.0), wd = 0.13 + u * 0.55, o = 0.26 - u * 0.06;
         float lobes = exp(-pow((y - o) / wd, 2.0)) + exp(-pow((y + o) / wd, 2.0)), gr = fract(sin(dot(floor(vW * 7.0), vec2(12.9898, 78.233))) * 43758.5453);
         float head = smoothstep(0.60, 0.67, x) * pow(1.0 - u, 1.7) * lobes * (0.86 + 0.28 * gr);
-        float tail = smoothstep(0.42, 0.38, x) * pow(smoothstep(0.12, 0.40, x), 2.2) * smoothstep(0.8, 0.0, abs(y));
+        float tail = smoothstep(0.42, 0.38, x) * pow(smoothstep(0.26, 0.40, x), 2.0) * exp(-pow((abs(y) - 0.26) / 0.13, 2.0));
         float edge = smoothstep(1.0, 0.7, abs(y)); head *= edge;
-        gl_FragColor = vec4((vec3(1.0, 0.72, 0.40) * head * 0.34 + vec3(0.85, 0.045, 0.03) * tail * 0.30) * uGlow * (1.0 - cityFog()), 1.0);
+        gl_FragColor = vec4((vec3(1.0, 0.72, 0.40) * head * 0.34 + vec3(0.85, 0.045, 0.03) * tail * 0.13) * uGlow * (1.0 - cityFog()), 1.0);
       }`,
   }), cars.length);
   beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage); beams.frustumCulled = false; beams.renderOrder = 2;

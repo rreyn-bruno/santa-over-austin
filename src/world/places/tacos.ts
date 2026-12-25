@@ -24,19 +24,20 @@ function papel(b: Builder, a: [number, number, number], c: [number, number, numb
 /** The star of the park: a hand-built fibreglass taco in a Santa hat, ~6 wide, facing +z. */
 function giantTaco(b: Builder) {
   const half = (r: number): V2[] => { const p: V2[] = []; for (let i = 0; i <= 22; i++) { const a = (i / 22) * Math.PI; p.push([Math.cos(a) * r, Math.sin(a) * r * 0.86]); } p.push([-r * 0.95, -0.28], [-r * 0.8, -0.5], [-r * 0.55, -0.6], [r * 0.55, -0.6], [r * 0.8, -0.5], [r * 0.95, -0.28]); return p; };
-  b.pushR(0, 0.6, -0.62, -0.1, 0, 0).extrude(half(3.05), 0.3, 0xb87c34, { snow: 0.8 }).pop();
+  b.pushR(0, 0.6, -0.62, -0.1, 0, 0).extrude(half(3.05), 0.3, 0x6e441f, { snow: 0.8 }).pop();
   // filling: crimped lettuce, tomato, cheese
   for (let i = 0; i < 17; i++) { const a = 0.12 + (i / 16) * 2.9; b.sphere(0.5, i % 2 ? 0x55793c : 0x7a9a4c, { x: Math.cos(a) * 2.95, y: 0.6 + Math.sin(a) * 2.6, z: -0.2 + (i % 3) * 0.12, sz: 0.8, ry: i, snow: 0.5, mat: 'foliage' }); }
   for (let i = 0; i < 8; i++) { const a = 0.4 + (i / 7) * 2.35; b.sphere(0.33, CHILI, { x: Math.cos(a) * 2.95, y: 0.62 + Math.sin(a) * 2.75, z: 0.22, snow: 0.2, detail: 0, smooth: true, mat: 'gloss' }); }
   for (let i = 0; i < 9; i++) { const a = 0.3 + (i / 8) * 2.5; b.box(0.13, 0.75, 0.13, 0xd9a848, { x: Math.cos(a) * 2.8, y: 0.45 + Math.sin(a) * 2.55, z: 0.36, rz: a - 1.57 + (i % 2 ? 0.7 : -0.6), snow: 0 }); }
   // front shell with its painted face
-  b.pushR(0, 0.6, 0.5, 0.1, 0, 0).extrude(half(2.8), 0.34, 0xe0a04a, { snow: 0.4 });
-  for (const [x, y, r] of [[-2, 0.5, 0.2], [-1.2, 1.75, 0.17], [0.3, 2, 0.22], [1.5, 1.4, 0.16], [2.1, 0.45, 0.2], [0.9, -0.3, 0.15], [-0.8, -0.3, 0.17], [-0.3, 1.6, 0.12], [1.9, 0.9, 0.11]]) b.cyl(r, r, 0.03, 9, 0x9c6426, { x, y, z: 0.165, rx: Math.PI / 2, sx: 1.3, rz: x, snow: 0 });
+  b.pushR(0, 0.6, 0.5, 0.1, 0, 0).extrude(half(2.8), 0.34, 0x8f5a2a, { snow: 0.4 });
+  for (const [x, y, r] of [[-2, 0.5, 0.2], [-1.2, 1.75, 0.17], [0.3, 2, 0.22], [1.5, 1.4, 0.16], [2.1, 0.45, 0.2], [0.9, -0.3, 0.15], [-0.8, -0.3, 0.17], [-0.3, 1.6, 0.12], [1.9, 0.9, 0.11]]) b.cyl(r, r, 0.03, 9, 0x583216, { x, y, z: 0.165, rx: Math.PI / 2, sx: 1.3, rz: x, snow: 0 });
   for (const s of [-1, 1]) b.cyl(0.19, 0.19, 0.04, 14, 0x23130e, { x: s * 0.8, y: 1.02, z: 0.17, rx: Math.PI / 2, sz: 1.3, snow: 0 }).cyl(0.055, 0.055, 0.03, 8, 0xe8dcc4, { x: s * 0.8 + 0.06, y: 1.12, z: 0.2, rx: Math.PI / 2, snow: 0 });
   b.torus(0.42, 0.055, 0x23130e, { y: 0.78, z: 0.19, rz: Math.PI, arc: Math.PI, segs: 12, sides: 4, snow: 0 });
   half(2.86).forEach(([x, y], i) => b.bulb(x, y, 0.26, WARM_BULBS[i % 3], 0.6, 0.3, (i % 3) / 3));
   b.pop();
-  flood(b, 0, 2.4, 3.2, 3.2, WARMWHITE, 2.4);
+  // two sign lamps at its feet do the lighting
+  for (const s of [-1, 1]) flood(b, s * 1.4, 0.9, 2.9, 2.6, WARMWHITE, 0.8);
   // Santa hat, tipped over one side
   const felt: P = { snow: 0.5, smooth: true, mat: 'cloth' };
   b.pushR(-1.3, 2.95, 0.15, 0, 0, 0.42);
