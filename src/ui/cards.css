@@ -11,7 +11,7 @@
 
 /* ---- easter-egg postcard ---- */
 .postcard { position: absolute; right: calc(var(--pad) + var(--sr)); top: calc(148px + var(--st)); width: 350px; filter: drop-shadow(0 5px 0 rgba(11, 14, 46, .7)) drop-shadow(0 16px 24px rgba(5, 6, 26, .45)); opacity: 0; visibility: hidden; transform: translateX(120%) rotate(14deg); transition: transform .5s cubic-bezier(.5, 0, .8, .4), opacity .4s .1s, visibility 0s .5s; }
-.postcard.on { opacity: 1; visibility: visible; transform: rotate(2.5deg); transition: transform .7s cubic-bezier(.2, 1.3, .4, 1), opacity .15s; }
+.postcard.on { opacity: 1; visibility: visible; pointer-events: auto; cursor: pointer; touch-action: none; transform: rotate(2.5deg); transition: transform .7s cubic-bezier(.2, 1.3, .4, 1), opacity .15s; }
 .pc-in { position: relative; display: grid; grid-template-columns: 1fr 104px; min-height: 188px; padding: 14px; color: var(--ink); border-radius: 5px; border: 7px solid;
   border-image: repeating-linear-gradient(135deg, var(--red) 0 12px, var(--cream) 12px 20px, var(--pine) 20px 32px, var(--cream) 32px 40px) 7;
   background: radial-gradient(circle, rgba(158, 27, 50, .11) .9px, transparent 1.3px) 0 0 / 5px 5px padding-box, linear-gradient(115deg, #fff6e2, var(--paper)) padding-box; }
@@ -29,6 +29,9 @@
 .pc-stamp { position: relative; width: var(--s); }
 .pc-to { position: absolute; left: 14px; right: 0; bottom: 0; } .pc-to span { display: block; border-bottom: 1.5px solid rgba(26, 24, 56, .25); font-size: 15px; font-weight: 600; line-height: 1.35; color: #55466a; }
 .pc-mark { position: absolute; left: -16px; top: 58px; width: 118px; color: rgba(26, 24, 56, .62); transform: rotate(-9deg); }
+/* the round face is 32px; the button around it is a full thumb wide */
+.pc-x { position: absolute; right: -20px; top: -20px; width: 48px; height: 48px; padding: 8px; border: 0; background: none; appearance: none; cursor: pointer; touch-action: none; }
+.pc-x svg { display: block; width: 32px; height: 32px; padding: 6px; border-radius: 50%; background: var(--red); border: 3px solid var(--cream); fill: none; stroke: var(--cream); stroke-width: 3.4; stroke-linecap: round; }
 
 /* ---- Cotton Street banner ---- */
 .special { position: absolute; left: 0; right: 0; top: 0; text-align: center; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; padding-top: var(--st); }
@@ -46,12 +49,14 @@
 
 @media (max-width: 880px), (max-height: 480px) {
   .ts-in { font-size: 19px; padding: 8px 18px; gap: 10px; } .ts-in b { font-size: 21px; }
-  .postcard { width: 296px; } .pc-in { grid-template-columns: 1fr 86px; min-height: 164px; padding: 10px; border-width: 6px; }
-  .pc-stamp { --s: 70px; } .pc-mark { width: 92px; top: 42px; } .pc-to { left: 12px; } .pc-to span { font-size: 14px; line-height: 1.25; } .postcard h3 { font-size: 21px; } .pc-line { font-size: 17px; } .pc-k, .pc-n { font-size: 15px; }
+  /* small screens get a slim card: stamp and words only, out of Santa's way */
+  .postcard { width: 300px; } .pc-in { grid-template-columns: 62px 1fr; min-height: 0; padding: 7px 9px; border-width: 5px; align-items: center; }
+  .pc-right { order: -1; padding: 0; } .pc-stamp { --s: 50px; } .postcard :is(.pc-mark, .pc-to, .pc-k) { display: none; }
+  .pc-txt { padding: 0; border: 0; } .postcard h3 { font-size: 19px; margin: 0 14px 2px 0 !important; } .pc-line { font-size: 16px; line-height: 1.1; } .pc-n { font-size: 14px; padding-top: 2px !important; }
 }
 @media (max-width: 880px) and (min-height: 481px) {
   .is-touch .toasts { bottom: calc(268px + var(--sb)); }
-  .postcard { top: calc(222px + var(--st)); right: calc(50% - 148px); }
+  .postcard { top: calc(216px + var(--st)); right: calc(50% - 150px); }
   .sp-text { font-size: clamp(30px, 10.5vw, 88px); margin-top: -6px !important; } .sp-text span { display: block; }
 }
 @media (max-height: 480px) { .toasts { bottom: calc(82px + var(--sb)); } .toast:not(:last-child) { display: none; } .postcard { top: calc(112px + var(--st)); right: auto; left: calc(var(--pad) + var(--sl)); transform: translateX(-120%) rotate(-14deg); } .postcard.on { transform: rotate(-2deg); } .sp-text { margin-top: -10px !important; } }
