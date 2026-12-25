@@ -6,6 +6,7 @@ import { shared } from '../kit/shaders';
  * Real local light for the whole city in one texture. Every lamp, string of bulbs and lit window is drawn once, from
  * above, into a map of the ground: rgb = how much light reaches that spot, a = luminance * height of what lights it.
  * Materials read it back to light snow, walls and trees from the correct side (see `kitLocal` in kit/shaders).
+ * Returns a function that draws the same map again, for when the browser throws away graphics memory (phones do).
  */
 const X0 = -600, X1 = 640, Z0 = -560, Z1 = 488;
 
@@ -17,10 +18,11 @@ class Lights {
   }
 }
 
-export function bakeLights(renderer: THREE.WebGLRenderer, root: THREE.Object3D, texel = 1): void {
+export function bakeLights(renderer: THREE.WebGLRenderer, root: THREE.Object3D, texel = 1): () => void {
   const L = new Lights(), v = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3(), m3 = new THREE.Matrix3();
   root.updateMatrixWorld(true);
   const visit = (o: THREE.Object3D) => {
+    if (!o.visible) return; // e.g. the tower's victory lights, which come on later
     const mesh = o as THREE.Mesh; // moving things are left out: their light would stay behind
     if (mesh.material === actorMaterial || o.userData.actor) return;
     const g = mesh.geometry as THREE.BufferGeometry | undefined;
@@ -74,10 +76,14 @@ export function bakeLights(renderer: THREE.WebGLRenderer, root: THREE.Object3D, 
   const mesh = new THREE.Mesh(quad, mat); mesh.frustumCulled = false;
   const scene = new THREE.Scene(); scene.add(mesh);
   const rt = new THREE.WebGLRenderTarget(Math.round((X1 - X0) / texel), Math.round((Z1 - Z0) / texel), { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  const old = renderer.getRenderTarget(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
-  renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(scene, new THREE.Camera());
-  renderer.setRenderTarget(old); renderer.setClearColor(col, al);
-  quad.dispose(); mat.dispose();
+  const draw = () => {
+    const old = renderer.getRenderTarget(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
+    renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(scene, new THREE.Camera());
+    renderer.setRenderTarget(old); renderer.setClearColor(col, al);
+    quad.dispose(); mat.dispose(); // frees the graphics copies; both upload again if this is ever redrawn
+  };
+  draw();
   shared.uLight.value = rt.texture;
   shared.uLightRect.value.set(X0, Z0, 1 / (X1 - X0), 1 / (Z1 - Z0));
+  return draw;
 }

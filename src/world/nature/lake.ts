@@ -52,8 +52,8 @@ function water(ctx: WorldCtx) {
       // tower windows on the north bank, too high up for the light map: x along the shore, y height
       float tower(float x, float y){
         float id = floor(x / 6.5), h = wHash(vec2(id, 1.0)), h2 = wHash(vec2(id, 8.0)), c = (id + 0.25 + 0.5 * h) * 6.5;
-        float town = exp(-pow((x + 40.0) / 120.0, 2.0)) + 0.25 * exp(-pow((x - 170.0) / 90.0, 2.0)), top = 10.0 + town * 50.0 * h2;
-        return exp(-pow((x - c) / (0.7 + 0.012 * y), 2.0)) * smoothstep(top, top * 0.3, y) * smoothstep(7.0, 14.0, y) * step(0.42, h2) * town;
+        float ta = (x + 40.0) / 120.0, tb = (x - 170.0) / 90.0, tc = (x - c) / (0.7 + 0.012 * y), town = exp(-ta * ta) + 0.25 * exp(-tb * tb), top = 10.0 + town * 50.0 * h2;
+        return exp(-tc * tc) * smoothstep(top, top * 0.3, y) * smoothstep(7.0, 14.0, y) * step(0.42, h2) * town;
       }
       void main(){
         float t = uTime; vec2 p = vP.xz;
@@ -81,7 +81,7 @@ function water(ctx: WorldCtx) {
 
         // the moon's broken path
         vec2 az = normalize(p - cameraPosition.xz), fw = normalize(uFocus.xz - cameraPosition.xz);
-        float cr = fw.x * az.y - fw.y * az.x, path = exp(-pow((cr + 0.27) / 0.085, 2.0)), gl = wNoise(p * vec2(2.6, 6.4) + vec2(-t * 0.5, t * 0.8) + b.yz * 0.5).x * 0.62 + b.x * 0.38;
+        float cr = fw.x * az.y - fw.y * az.x, pc = (cr + 0.27) / 0.085, path = exp(-pc * pc), gl = wNoise(p * vec2(2.6, 6.4) + vec2(-t * 0.5, t * 0.8) + b.yz * 0.5).x * 0.62 + b.x * 0.38;
         col += vec3(0.62, 0.74, 0.92) * (smoothstep(0.52, 0.92, gl) * (path * 0.20 + 0.006) * (1.0 - smoothstep(0.25, 1.1, fwidth(p.y) * 6.4) * 0.75) + path * 0.026) * (0.35 + 0.65 * calm);
 
         // broken shelf ice against the bank: real plates with black water between, powdered with snow nearer the shore
@@ -198,7 +198,7 @@ export default function lake(ctx: WorldCtx) {
     const b = new Builder();
     if (i < 3) swan(b, i); else kayak(b, [C.teal, C.gold, C.red][i - 3], [C.red, C.pine, C.teal][i - 3]);
     const g = b.build({ actor: true });
-    ctx.root.add(g);
+    g.userData.actor = true; ctx.root.add(g); // moving, so not part of the baked light
     return { g, x, z: lakeAt(x).z + off, rx, rz, sp, ph, swan: i < 3 };
   });
   ctx.onFrame((f) => {

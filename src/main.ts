@@ -20,7 +20,8 @@ async function boot() {
     if (debug) console.info(`[world] ${name} ${Math.round(performance.now() - t0)}ms`);
     await nextFrame(); // keep the loading screen alive
   }
-  bakeLights(engine.renderer, world.root, engine.quality === 2 ? 1 : 1.6);
+  const redrawLights = bakeLights(engine.renderer, world.root, engine.quality === 2 ? 1 : 1.6);
+  engine.renderer.domElement.addEventListener('webglcontextrestored', () => { redrawLights(); engine.refreshShadows(); });
   const game = new Game(engine, world, document.getElementById('ui')!);
   let last = performance.now();
   const loop = (now: number) => {

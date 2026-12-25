@@ -186,9 +186,9 @@ export default function traffic(ctx: WorldCtx) {
         float x = vUv.x, y = (vUv.y - 0.5) * 2.0;
         // two dipped beams that merge a car's length ahead, brightest just in front of the bumper
         float u = clamp((x - 0.62) / 0.38, 0.0, 1.0), wd = 0.13 + u * 0.55, o = 0.26 - u * 0.06;
-        float lobes = exp(-pow((y - o) / wd, 2.0)) + exp(-pow((y + o) / wd, 2.0)), gr = fract(sin(dot(floor(vW * 7.0), vec2(12.9898, 78.233))) * 43758.5453);
+        float ya = (y - o) / wd, yb = (y + o) / wd, lobes = exp(-ya * ya) + exp(-yb * yb), gr = fract(sin(dot(floor(vW * 7.0), vec2(12.9898, 78.233))) * 43758.5453);
         float head = smoothstep(0.60, 0.67, x) * pow(1.0 - u, 1.7) * lobes * (0.86 + 0.28 * gr);
-        float tail = smoothstep(0.42, 0.38, x) * pow(smoothstep(0.26, 0.40, x), 2.0) * exp(-pow((abs(y) - 0.26) / 0.13, 2.0));
+        float yt = (abs(y) - 0.26) / 0.13, tail = smoothstep(0.42, 0.38, x) * pow(smoothstep(0.26, 0.40, x), 2.0) * exp(-yt * yt);
         float edge = smoothstep(1.0, 0.7, abs(y)); head *= edge;
         gl_FragColor = vec4((vec3(1.0, 0.72, 0.40) * head * 0.34 + vec3(0.85, 0.045, 0.03) * tail * 0.13) * uGlow * (1.0 - cityFog()), 1.0);
       }`,
@@ -200,7 +200,7 @@ export default function traffic(ctx: WorldCtx) {
   const lg = new THREE.BufferGeometry(), lp = new THREE.BufferAttribute(lampPos, 3).setUsage(THREE.DynamicDrawUsage);
   lg.setAttribute('position', lp); lg.setAttribute('aCol', new THREE.BufferAttribute(lampCol, 4)); lg.setAttribute('aInfo', new THREE.BufferAttribute(lampInfo, 2));
   const glints = new THREE.Points(lg, bulbMaterial); glints.frustumCulled = false; glints.renderOrder = 4;
-  ctx.root.add(glints);
+  glints.userData.actor = true; ctx.root.add(glints); // moving, so not part of the baked light
 
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), P = new THREE.Vector3(), S = new THREE.Vector3(), V = new THREE.Vector3();
   const at = (a: Float32Array, r: Route, s: number) => {

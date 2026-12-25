@@ -75,6 +75,11 @@ class AmbientOcclusion extends Pass {
   override dispose() { this.target.dispose(); this.mat.dispose(); this.quad.dispose(); }
 }
 
+/** Steps down from the best picture a device should try: effects tier, and the most pixels drawn per CSS pixel. */
+type Step = readonly [q: Quality, sharp: number];
+const TOUCH: readonly Step[] = [[1, 2.5], [1, 2], [1, 1.5], [0, 1.5], [0, 1.1]];
+const DESK: readonly Step[] = [[2, 2], [2, 1.5], [1, 1.5], [0, 1.25], [0, 1]];
+
 /** Renderer, lights, sky, post-processing and automatic quality scaling. */
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
@@ -91,7 +96,9 @@ export class Engine {
   quality: Quality = 2;
   private composer!: EffectComposer; private bloom!: UnrealBloomPass; private ao?: AmbientOcclusion; private grade!: ShaderPass;
   private shadowKey = '';
-  private slow = 0; private fast = 0; private settle = 0;
+  private steps: readonly Step[]; private step = 0; private settle = 0;
+  private sum = 0; private n = 0; private limit = 1 / 42;
+  /** Step to return to if halving the work changes nothing: 30 fps is then a cap (iPhone Low Power Mode), not a struggle. */ private probe = -1; private probed = false;
   autoQuality = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -102,7 +109,7 @@ export class Engine {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     const coarse = matchMedia('(pointer: coarse)').matches;
-    this.quality = coarse ? 1 : 2;
+    this.steps = coarse ? TOUCH : DESK; this.quality = this.steps[0][0];
     const m = this.moon;
     m.castShadow = true;
     m.shadow.mapSize.setScalar(coarse ? 1536 : 2048);
@@ -118,7 +125,7 @@ export class Engine {
 
   private setup() {
     this.composer?.passes.forEach((p) => p.dispose()); this.composer?.dispose(); this.ao = undefined;
-    const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.quality === 2 ? 4 : this.quality === 1 ? 2 : 0 });
+    const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.quality === 2 ? 4 : this.step < this.steps.length - 1 ? 2 : 0 });
     if (this.quality > 0) rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -131,10 +138,15 @@ export class Engine {
     this.grade.uniforms.tAO.value = this.ao?.target.texture ?? null; this.grade.uniforms.uAO.value = this.ao ? 0.85 : 0;
     this.resize();
   }
-  setQuality(q: Quality) { if (q !== this.quality) { this.quality = q; this.setup(); } this.settle = 0; }
+  setQuality(q: Quality) { this.go(Math.max(0, this.steps.findIndex((s) => s[0] === q)), q); }
+  private go(step: number, q = this.steps[step][0]) {
+    const again = q !== this.quality || step === this.steps.length - 1; this.step = step; this.quality = q;
+    if (again) this.setup(); else this.resize();
+    this.settle = this.sum = this.n = 0;
+  }
 
   resize = () => {
-    const w = innerWidth, h = innerHeight, cap = this.quality === 2 ? 2 : this.quality === 1 ? 1.5 : 1.1;
+    const w = innerWidth, h = innerHeight, cap = this.steps[this.step][1];
     const pr = Math.min(devicePixelRatio || 1, cap, 2600 / Math.max(w, h) + 0.2);
     this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
@@ -173,11 +185,19 @@ export class Engine {
   private dir = new THREE.Vector3();
   refreshShadows() { this.renderer.shadowMap.needsUpdate = true; }
 
-  /** Step quality down if frames are consistently slow (and never bounce back up mid-game). */
+  /** Step down while frames are consistently slow (and never bounce back up mid-game). */
   private adapt(dt: number) {
     this.settle += dt;
-    if (!this.autoQuality || this.settle < 2.5 || document.hidden) return;
-    if (dt > 1 / 42) { this.slow += dt; this.fast = 0; } else if ((this.fast += dt) > 0.6) this.slow = 0;
-    if (this.slow > 1.6 && this.quality > 0) { this.slow = 0; this.setQuality((this.quality - 1) as Quality); }
+    if (!this.autoQuality || this.settle < 2 || document.hidden) return;
+    this.sum += dt; this.n++;
+    if (this.sum < 1.5) return;
+    const mean = this.sum / this.n, slow = mean > this.limit, capped = mean > 0.031 && mean < 0.0362, last = this.steps.length - 1; this.sum = this.n = 0;
+    if (this.probe >= 0) {
+      const from = this.probe; this.probe = -1;
+      if (capped) { this.limit = 1 / 25; this.go(from); } else if (!slow) this.go(Math.min(last, from + 1));
+      else if (this.step < last) this.go(this.step + 1);
+    } else if (slow && this.step < last) {
+      if (capped && !this.probed) { this.probed = true; this.probe = this.step; this.go(Math.min(last, this.step + 2)); } else this.go(this.step + 1);
+    }
   }
 }
