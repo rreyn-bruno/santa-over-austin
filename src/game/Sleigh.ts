@@ -61,8 +61,8 @@ const crewMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors:
           const vec3 moonD = vec3(-0.62, 0.757, -0.207);
           vec3 nS = inverseTransformDirection(nonPerturbedNormal, viewMatrix); // the outline follows the form, not the nap of the cloth
           float edge = pow(1.0 - clamp(dot(nS, eye), 0.0, 1.0), 2.6) * smoothstep(-0.45, 0.6, dot(nS, moonD));
-          reflectedLight.directDiffuse += (diffuseColor.rgb * 1.1 + 0.09) * vec3(0.55, 0.72, 1.05) * edge * 1.35;
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.62, 0.70, 0.86) * clamp(dot(nW, moonD) * 0.7 + 0.3, 0.0, 1.0) * 0.55; // up here nothing stands between them and the moon
+          reflectedLight.directDiffuse += (diffuseColor.rgb * 1.1 + 0.09) * vec3(0.55, 0.72, 1.05) * edge * 1.75;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.80, 0.76, 0.76) * clamp(dot(nW, moonD) * 0.7 + 0.3, 0.0, 1.0) * 0.90; // up here nothing stands between them and the moon
           shine += vec3(0.5, 0.65, 0.9) * pow(max(0.0, dot(nW, normalize(moonD + eye))), 40.0) * 0.8;
           reflectedLight.directDiffuse += shine * (sid == 6 ? diffuseColor.rgb * 3.4 : vec3(sid == 8 ? 0.16 : 0.0));
         }`);
