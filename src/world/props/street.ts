@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Builder, Color, P } from '../../kit/Builder';
 import { C, WARM_BULBS } from '../../core/palette';
-import type { Rng } from '../../core/rng';
+import { makeRng, type Rng } from '../../core/rng';
 import { BEND_PARS, FOG_PARS, worldUniforms } from '../../kit/shaders';
 import { FONT_DISPLAY, FONT_SIGN, fitText } from '../../kit/signs';
 
@@ -307,14 +307,16 @@ const HEAD = new THREE.SphereGeometry(0.2, 8, 6);
 /** Townsperson in winter clothes, ~2 tall, facing +z. */
 export function folk(b: Builder, x: number, z: number, ry: number, rng: Rng, o: { y?: number; hat?: 'santa' | 'cowboy' | 'beanie'; sit?: boolean; s?: number } = {}) {
   const coat = rng.pick(COATS), scarf = rng.pick([0x9c9484, C.berry, 0x8a6a34, 0x3f5a50, C.red]), skinC = rng.pick([0xdcae8a, 0xb07c56, 0x7c5238, 0xcb9a76]);
-  const hat = o.hat ?? rng.pick(['santa', 'beanie', 'cowboy', 'beanie'] as const), hair = rng.pick(HAIR), long = !o.sit && rng() < 0.5, wool: P = { snow: 0, smooth: true, mat: 'cloth' }, jeans = rng() < 0.6 ? 0x384660 : 0x4a4036;
-  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * rng.range(0.92, 1.07));
+  const hat = o.hat ?? rng.pick(['santa', 'beanie', 'cowboy', 'beanie'] as const), size = rng();
+  // The caller's rng also places scenery, so the finer details draw from a private one and never shift it.
+  const own = makeRng(Math.floor(size * 1e6)), hair = own.pick(HAIR), long = !o.sit && own() < 0.5, wool: P = { snow: 0, smooth: true, mat: 'cloth' }, jeans = own() < 0.6 ? 0x384660 : 0x4a4036;
+  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * (0.92 + size * 0.15));
   if (o.sit) b.box(0.36, 0.18, 0.62, jeans, { ...wool, y: 0.04, z: 0.28 }).box(0.34, 0.66, 0.17, jeans, { ...wool, y: -0.58, z: 0.54 });
   else for (const k of [-1, 1]) b.rod([k * 0.12, 0.06, 0], [k * 0.1, 0.78, 0], 0.075, jeans, { ...wool, mat: 'plain', r2: 0.1, sides: 6 }).box(0.13, 0.12, 0.28, 0x1c1613, { x: k * 0.13, z: 0.05, snow: 0, mat: 'plain' });
   b.push(0, o.sit ? -0.5 : 0, 0);
   // coat: flared hem, waist, shoulders, collar
   skin(b, [{ y: long ? 0.42 : 0.64, a: long ? 0.31 : 0.27, b: long ? 0.25 : 0.21 }, { y: 0.96, a: 0.235, b: 0.18 }, { y: 1.24, a: 0.285, b: 0.18 }, { y: 1.4, a: 0.22, b: 0.15 }, { y: 1.5, a: 0.1, b: 0.1 }], 9, coat, { ...wool, mat: 'plain' });
-  const lift = rng() < 0.18 ? 0.55 : 0; // now and then somebody points at the sky
+  const lift = own() < 0.18 ? 0.55 : 0; // now and then somebody points at the sky
   const sleeve: P & { r2: number; sides: number } = { snow: 0, smooth: true, mat: 'plain', r2: 0.062, sides: 7 };
   b.rod([-0.19, 1.35, 0], [-0.33, 0.86, 0.1], 0.082, coat, sleeve).rod([0.19, 1.35, 0], [0.33 + lift * 0.3, 0.86 + lift * 1.7, 0.1 + lift * 0.3], 0.082, coat, sleeve);
   b.cyl(0.13, 0.17, 0.14, 8, scarf, { ...wool, y: 1.41 }).box(0.1, 0.36, 0.04, scarf, { snow: 0, mat: 'cloth', x: 0.07, y: 1.1, z: 0.17, rx: -0.08 });

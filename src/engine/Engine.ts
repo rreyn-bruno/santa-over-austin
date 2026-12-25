@@ -82,7 +82,7 @@ export class Engine {
   readonly camera = new THREE.PerspectiveCamera(40, 1, 4, 900);
   readonly sky = new Sky();
   readonly moon = new THREE.DirectionalLight(0x86aaf0, 0.66);
-  readonly fill = new THREE.DirectionalLight(0x6f86b8, 0.10);
+  readonly fill = new THREE.DirectionalLight(0x7d8cb4, 0.42); // low bounce off the snow, so walls facing the player keep their colour
   readonly hemi = new THREE.HemisphereLight(0x4163a2, 0x2b3148, 0.68);
   /** Warm light carried by the sleigh; brightens whatever Santa passes over. */
   readonly lantern = new THREE.PointLight(0xffd0a0, 0, 46, 1.3);
@@ -109,7 +109,7 @@ export class Engine {
     const r = 125, sc = m.shadow.camera;
     sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 10; sc.far = 420;
     m.shadow.bias = -0.0006; m.shadow.normalBias = 0.35; m.shadow.radius = 3;
-    this.fill.position.set(0.5, 0.55, 1);
+    this.fill.position.set(0.5, 0.13, 1);
     this.scene.add(this.sky.mesh, m, m.target, this.fill, this.hemi, this.lantern, this.burst);
     this.setup();
     addEventListener('resize', this.resize);
