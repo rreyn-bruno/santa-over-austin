@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Builder, type P } from '../../kit/Builder';
+import { actorMaterial } from '../../kit/materials';
 import { patchMaterial } from '../../kit/shaders';
 import { C } from '../../core/palette';
 import { clamp, damp, dampAngle, lerp, smooth } from '../../core/rng';
@@ -9,6 +10,27 @@ import { clamp, damp, dampAngle, lerp, smooth } from '../../core/rng';
  * Each is a small rig (torso > head > ears, tail, four legs) posed procedurally. Dogs face +z in their own space.
  */
 export type DogKind = 'boston' | 'black' | 'golden';
+
+/**
+ * The dogs live in front of a bright house, so from the street they would be cut-outs. Light bouncing off the snow
+ * and the open sky fills them in; their coats stay soft (no relief from the shared fur pattern at this size).
+ */
+const coatMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { fx: true, cut: false, actor: true, key: 'dogs' });
+{
+  const base = coatMaterial.onBeforeCompile;
+  coatMaterial.onBeforeCompile = (sh, r) => {
+    base.call(coatMaterial, sh, r);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('if (kitH != 0.0)', 'if (kitH != 0.0 && sid != 11 && sid != 12)').replace('* gloss * 1.6;', '* gloss * (sid == 8 ? 0.22 : 1.5);')
+      .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+        {
+          vec3 nW = inverseTransformDirection(nonPerturbedNormal, viewMatrix), eye = normalize(cameraPosition - vWPos);
+          float up = nW.y * 0.5 + 0.5, edge = pow(1.0 - clamp(dot(nW, eye), 0.0, 1.0), 3.0) * up;
+          reflectedLight.directDiffuse += diffuseColor.rgb * mix(vec3(0.62, 0.50, 0.40), vec3(0.62, 0.68, 0.82), up) * (0.30 + 0.34 * clamp(dot(nW, eye), 0.0, 1.0));
+          reflectedLight.directDiffuse += (diffuseColor.rgb + 0.05) * vec3(0.6, 0.72, 0.95) * edge * 0.7;
+        }`);
+  };
+}
 
 /* ------------------------------------------------------------------ geometry */
 
@@ -66,11 +88,11 @@ const mix = (() => { const a = new THREE.Color(), b = new THREE.Color(); return 
 
 /** Puff a smooth shape into curls and add it, creases dark and crowns light. */
 function fleece(b: Builder, g: THREE.BufferGeometry, coat: Coat, p: P & { lift?: number; amp?: number; cell?: number } = {}) {
-  const amp = p.amp ?? 0.13, cell = p.cell ?? 0.3, pos = g.attributes.position as THREE.BufferAttribute, nor = g.attributes.normal as THREE.BufferAttribute;
+  const amp = (p.amp ?? 0.13) * 0.62, cell = (p.cell ?? 0.3) * 0.74, pos = g.attributes.position as THREE.BufferAttribute, nor = g.attributes.normal as THREE.BufferAttribute;
   const tone = new Map<string, number>(), key = (x: number, y: number, z: number) => `${x},${y},${z}`;
   const ox = (p.x ?? 0) + 7, oy = (p.y ?? 0) + 3, oz = (p.z ?? 0) + 5;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), k = curl((x + ox) / cell, (y + oy) / cell, (z + oz) / cell);
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), k = curl((x + ox) / cell, (y + oy) / (cell * 1.45), (z + oz) / cell); // locks hang, so they are longer than wide
     pos.setXYZ(i, x + nor.getX(i) * k * amp, y + nor.getY(i) * k * amp, z + nor.getZ(i) * k * amp);
     tone.set(key(pos.getX(i), pos.getY(i), pos.getZ(i)), k);
   }
@@ -78,123 +100,123 @@ function fleece(b: Builder, g: THREE.BufferGeometry, coat: Coat, p: P & { lift?:
   b.mesh(g, (x, y, z) => {
     const k = tone.get(key(x, y, z)) ?? 0.5;
     return mix(mix(coat.deep, coat.main, smooth(0, 0.45, k)), coat.tip, smooth(0.35, 1, k) * (0.75 + (p.lift ?? 0)) + (p.lift ?? 0) * 0.45);
-  }, { ...p, smooth: true, snow: 0, glow: coat.glow });
+  }, { ...p, smooth: true, snow: 0, mat: 'fur' });
   g.dispose();
 }
 
 /* ------------------------------------------------------------------ rig */
 
-interface Coat { deep: number; main: number; tip: number; glow: number }
+interface Coat { deep: number; main: number; tip: number }
 const COATS: Record<'black' | 'golden', Coat> = {
-  black: { deep: 0x17141d, main: 0x3a3643, tip: 0xa79fbc, glow: 0.05 },
-  golden: { deep: 0xd49648, main: 0xeeb562, tip: 0xffe2a4, glow: 0.075 },
+  black: { deep: 0x141317, main: 0x28262b, tip: 0x4b4852 },
+  golden: { deep: 0xa27443, main: 0xc0935c, tip: 0xdcb984 },
 };
 /** Proportions the poser needs. Hips and shoulders share a height, `py` below the body centre; L reaches the ground. */
 interface Spec { H: number; L: number; py: number; zf: number; zh: number; px: number; rest: number; lie: number; head: [number, number]; tail: [number, number]; ear: [number, number, number]; stride: number; hop: number; shadow: [number, number] }
-const DOODLE: Spec = { H: 1.5, L: 1.25, py: -0.25, zf: 0.62, zh: -0.68, px: 0.33, rest: 0.42, lie: 0.72, head: [0.62, 0.92], tail: [0.28, -0.98], ear: [0.47, 0.72, 0.16], stride: 1.25, hop: 0.95, shadow: [1.15, 1.75] };
-const BOSTON: Spec = { H: 0.96, L: 0.76, py: -0.2, zf: 0.38, zh: -0.42, px: 0.24, rest: 0.27, lie: 0.44, head: [0.4, 0.5], tail: [0.2, -0.62], ear: [0.3, 0.66, 0.02], stride: 2.1, hop: 1.25, shadow: [0.75, 1.1] };
+const DOODLE: Spec = { H: 1.5, L: 1.25, py: -0.25, zf: 0.62, zh: -0.68, px: 0.26, rest: 0.42, lie: 0.72, head: [0.62, 0.92], tail: [0.28, -0.98], ear: [0.37, 0.62, 0.12], stride: 1.25, hop: 0.95, shadow: [1.15, 1.75] };
+const BOSTON: Spec = { H: 0.96, L: 0.76, py: -0.2, zf: 0.38, zh: -0.42, px: 0.2, rest: 0.27, lie: 0.44, head: [0.4, 0.5], tail: [0.2, -0.62], ear: [0.24, 0.62, 0.02], stride: 2.1, hop: 1.25, shadow: [0.75, 1.1] };
 
 export type Act = 'stand' | 'sit' | 'bow' | 'lie' | 'sniff' | 'run';
 
+/** Dark, wet and mostly pupil, with one small catch-light. */
 const eye = (b: Builder, x: number, y: number, z: number, r: number, iris: number) => {
-  const s = Math.sign(x);
-  b.sphere(r, iris, { x, y, z, smooth: true, detail: 1, snow: 0, glow: 0.05 }).sphere(r * 0.92, 0x0b080e, { x: x + s * r * 0.08, y, z: z + r * 0.2, smooth: true, detail: 1, snow: 0 });
-  b.sphere(r * 0.25, 0xffffff, { x: x + s * r * 0.08 - r * 0.32, y: y + r * 0.42, z: z + r * 0.9, detail: 1, glow: 0.3 }).sphere(r * 0.12, 0xcfe0ff, { x: x + s * r * 0.08 + r * 0.34, y: y - r * 0.34, z: z + r * 0.95, detail: 0, glow: 0.2 });
+  const s = Math.sign(x), g = { smooth: true, detail: 1, snow: 0, mat: 'gloss' as const };
+  b.sphere(r, iris, { x, y, z, ...g }).sphere(r * 0.86, 0x080607, { x: x + s * r * 0.12, y, z: z + r * 0.24, ...g });
+  b.sphere(r * 0.17, 0xf4efe6, { x: x + s * r * 0.1 - r * 0.28, y: y + r * 0.42, z: z + r * 0.92, detail: 0, snow: 0, glow: 0.24 });
 };
 const tagged = (b: Builder, y: number, z: number, r: number, tube: number, color: number, rx: number) => {
-  b.torus(r, tube, color, { y, z, rx: Math.PI / 2 + rx, segs: 20, sides: 7, smooth: true, snow: 0, glow: 0.16, sy: 1.02 });
+  b.torus(r, tube, color, { y, z, rx: Math.PI / 2 + rx, segs: 20, sides: 6, smooth: true, snow: 0, mat: 'cloth', sy: 1.02 });
 };
 
 /** Bodywork for the two doodles. Returns the parts, each around its own pivot. */
 function doodleParts(kind: 'black' | 'golden') {
   const coat = COATS[kind], pale = kind === 'golden' ? 0.35 : 0.12;
   const torso = new Builder(), head = new Builder(), tail = new Builder(), tongue = new Builder();
-  fleece(torso, tube([[-1.02, 0.02, 0.46, 0.46], [-0.7, 0.04, 0.53, 0.52], [-0.15, 0.04, 0.5, 0.48], [0.35, 0.02, 0.57, 0.58], [0.72, 0.06, 0.55, 0.6], [1.02, 0.16, 0.4, 0.46]], { n: 30, sides: 34, c0: 0.22, c1: 0.24 }), coat);
-  fleece(torso, tube([[0.52, 0.12, 0.42, 0.42], [0.82, 0.46, 0.42, 0.42], [1.02, 0.86, 0.38, 0.36]], { n: 12, sides: 22, c0: 0.1, c1: 0.2 }), coat);
-  fleece(torso, tube([[0.86, 0.34, 0.28, 0.2], [0.98, 0.0, 0.34, 0.24], [0.84, -0.42, 0.22, 0.16]], { n: 11, sides: 16, c0: 0.3, c1: 0.4 }), coat, { lift: pale }); // chest ruff
+  fleece(torso, tube([[-1.02, 0.03, 0.36, 0.38], [-0.7, 0.06, 0.45, 0.47], [-0.2, 0.09, 0.40, 0.40], [0.3, 0.02, 0.46, 0.52], [0.7, 0.06, 0.45, 0.55], [1.0, 0.16, 0.33, 0.42]], { n: 30, sides: 34, c0: 0.22, c1: 0.24 }), coat);
+  fleece(torso, tube([[0.5, 0.12, 0.36, 0.38], [0.8, 0.46, 0.33, 0.35], [1.0, 0.86, 0.30, 0.30]], { n: 12, sides: 22, c0: 0.1, c1: 0.2 }), coat);
+  fleece(torso, tube([[0.84, 0.34, 0.24, 0.18], [0.95, 0.0, 0.28, 0.21], [0.82, -0.40, 0.18, 0.14]], { n: 11, sides: 16, c0: 0.3, c1: 0.4 }), coat, { lift: pale * 0.8 }); // chest ruff
   if (kind === 'black') {
     // green bandana, knotted behind, point hanging down the chest
-    tagged(torso, 0.6, 0.9, 0.5, 0.105, 0x2fae63, -0.62);
-    torso.pushR(0, 0.5, 1.22, -0.28, 0, 0);
-    torso.extrude([[-0.44, 0.1], [0, -0.68], [0.44, 0.1]], 0.07, 0x2fae63, { snow: 0, glow: 0.14 });
-    for (const [x, y] of [[-0.2, -0.03], [0.2, -0.03], [0, -0.03], [-0.1, -0.24], [0.1, -0.24], [0, -0.45]]) torso.sphere(0.045, C.cream, { x, y, z: 0.05, detail: 0, snow: 0, glow: 0.25 });
+    tagged(torso, 0.6, 0.88, 0.385, 0.085, 0x23603c, -0.62);
+    torso.pushR(0, 0.46, 1.17, -0.2, 0, 0, 0.92);
+    torso.extrude([[-0.44, 0.1], [0, -0.68], [0.44, 0.1]], 0.05, 0x23603c, { snow: 0, mat: 'cloth' });
+    for (const [x, y] of [[-0.2, -0.03], [0.2, -0.03], [0, -0.03], [-0.1, -0.24], [0.1, -0.24], [0, -0.45]]) torso.sphere(0.036, 0xd8cdb8, { x, y, z: 0.03, sz: 0.4, detail: 0, snow: 0 });
     torso.pop();
-    for (const s of [-1, 1]) torso.cone(0.13, 0.36, 5, 0x27914f, { x: s * 0.06, y: 0.92, z: 0.44, rx: -1.0, rz: s * 1.0, snow: 0, glow: 0.1 });
+    for (const s of [-1, 1]) torso.cone(0.09, 0.3, 5, 0x1d5133, { x: s * 0.05, y: 0.86, z: 0.54, rx: -1.0, rz: s * 1.0, snow: 0, mat: 'cloth' });
   } else {
-    tagged(torso, 0.6, 0.9, 0.5, 0.085, C.red, -0.62);
-    torso.sphere(0.13, C.gold, { y: 0.27, z: 1.33, smooth: true, detail: 1, snow: 0, glow: 0.45 });
+    tagged(torso, 0.6, 0.88, 0.385, 0.06, C.red, -0.62);
+    torso.cyl(0.095, 0.095, 0.025, 12, 0xb0843f, { y: 0.3, z: 1.2, rx: Math.PI / 2 - 0.15, snow: 0, mat: 'metal' });
   }
 
   // head: pivot at the top of the neck
-  fleece(head, tube([[-0.3, 0.34, 0.46, 0.44], [0.0, 0.4, 0.56, 0.54], [0.32, 0.38, 0.54, 0.5], [0.58, 0.32, 0.4, 0.38]], { n: 20, sides: 28, c0: 0.4, c1: 0.4 }), coat, { amp: 0.12, cell: 0.27 });
-  fleece(head, tube([[-0.18, 0.78, 0.34, 0.2], [0.12, 0.88, 0.4, 0.22], [0.42, 0.78, 0.36, 0.17]], { n: 12, sides: 18, c0: 0.4, c1: 0.4 }), coat, { amp: 0.12, cell: 0.24, lift: 0.1 }); // topknot
-  fleece(head, tube([[0.42, 0.2, 0.36, 0.3], [0.72, 0.15, 0.35, 0.28], [0.98, 0.14, 0.31, 0.25], [1.14, 0.15, 0.24, 0.2]], { n: 15, sides: 22, c0: 0.1, c1: 0.32 }), coat, { amp: 0.09, cell: 0.22, lift: pale });
-  fleece(head, tube([[0.5, -0.12, 0.26, 0.17], [0.78, -0.17, 0.27, 0.16], [0.98, -0.12, 0.18, 0.12]], { n: 10, sides: 16, c0: 0.3, c1: 0.4 }), coat, { amp: 0.09, cell: 0.2, lift: pale }); // beard
-  head.sphere(0.165, 0x15111c, { y: 0.27, z: 1.2, sx: 1.15, sy: 0.82, sz: 0.8, smooth: true, detail: 1, snow: 0 });
-  head.sphere(0.045, 0xdfe8ff, { x: -0.05, y: 0.35, z: 1.29, detail: 0, glow: 0.5 });
+  fleece(head, tube([[-0.28, 0.34, 0.35, 0.36], [0.0, 0.40, 0.43, 0.43], [0.3, 0.38, 0.41, 0.40], [0.56, 0.29, 0.29, 0.29]], { n: 20, sides: 28, c0: 0.4, c1: 0.4 }), coat, { amp: 0.12, cell: 0.27 });
+  fleece(head, tube([[-0.18, 0.70, 0.27, 0.16], [0.12, 0.78, 0.32, 0.18], [0.40, 0.69, 0.28, 0.13]], { n: 12, sides: 18, c0: 0.4, c1: 0.4 }), coat, { amp: 0.12, cell: 0.24, lift: 0.1 }); // topknot
+  fleece(head, tube([[0.42, 0.21, 0.27, 0.24], [0.72, 0.17, 0.235, 0.205], [1.0, 0.16, 0.215, 0.185], [1.16, 0.17, 0.165, 0.15]], { n: 15, sides: 22, c0: 0.1, c1: 0.32 }), coat, { amp: 0.09, cell: 0.22, lift: pale });
+  fleece(head, tube([[0.5, -0.04, 0.19, 0.14], [0.78, -0.07, 0.19, 0.13], [0.98, -0.03, 0.13, 0.10]], { n: 10, sides: 16, c0: 0.3, c1: 0.4 }), coat, { amp: 0.09, cell: 0.2, lift: pale }); // beard
+  head.sphere(0.115, 0x100d10, { y: 0.255, z: 1.19, sx: 1.15, sy: 0.82, sz: 0.8, smooth: true, detail: 1, snow: 0, mat: 'gloss' });
   for (const s of [-1, 1]) {
-    eye(head, s * 0.28, 0.51, 0.75, 0.145, kind === 'black' ? 0x6b4020 : 0x5a3018);
-    fleece(head, tube([[0, -0.15, 0.08, 0.06], [0, 0, 0.1, 0.08], [0, 0.13, 0.07, 0.05]], { n: 6, sides: 9, c0: 0.5, c1: 0.5 }), coat, { x: s * 0.25, y: 0.77, z: 0.7, rz: s * 1.05, amp: 0.05, cell: 0.16, lift: 0.3 }); // brows, inner ends raised
+    eye(head, s * 0.2, 0.445, 0.595, 0.08, kind === 'black' ? 0x6b4020 : 0x5a3018);
+    fleece(head, tube([[0, -0.12, 0.06, 0.05], [0, 0, 0.075, 0.06], [0, 0.10, 0.05, 0.04]], { n: 6, sides: 9, c0: 0.5, c1: 0.5 }), coat, { x: s * 0.19, y: 0.575, z: 0.56, rz: s * 1.2, amp: 0.05, cell: 0.16, lift: 0.3 }); // brows, inner ends raised
   }
   if (kind === 'golden') {
-    head.pushR(0.1, 0.98, 0.06, -0.12, 0, -0.2);
-    head.torus(0.43, 0.13, C.cream, { rx: Math.PI / 2, segs: 18, sides: 8, smooth: true, snow: 0, glow: 0.12 });
-    head.mesh(tube([[0, 0, 0.43, 0.43], [-0.03, 0.34, 0.33, 0.33], [-0.16, 0.64, 0.2, 0.2], [-0.44, 0.78, 0.1, 0.1], [-0.66, 0.66, 0.05, 0.05]], { n: 14, sides: 16, c0: 0.01, c1: 0.1 }), C.red, { smooth: true, snow: 0, glow: 0.14 });
-    head.sphere(0.15, C.cream, { y: 0.62, z: -0.7, smooth: true, detail: 1, snow: 0, glow: 0.15 }).pop();
+    head.pushR(0.07, 0.84, 0.06, -0.12, 0, -0.2, 0.78);
+    head.torus(0.43, 0.115, 0xe4dccd, { rx: Math.PI / 2, segs: 18, sides: 8, smooth: true, snow: 0, mat: 'fur' });
+    head.mesh(tube([[0, 0, 0.43, 0.43], [-0.03, 0.34, 0.33, 0.33], [-0.16, 0.64, 0.2, 0.2], [-0.44, 0.78, 0.1, 0.1], [-0.66, 0.66, 0.05, 0.05]], { n: 14, sides: 16, c0: 0.01, c1: 0.1 }), C.red, { smooth: true, snow: 0, mat: 'cloth' });
+    head.sphere(0.125, 0xe4dccd, { y: 0.62, z: -0.7, smooth: true, detail: 1, snow: 0, mat: 'fur' }).pop();
   }
   // plume tail
-  fleece(tail, tube([[0.1, -0.05, 0.14, 0.14], [-0.28, 0.28, 0.18, 0.18], [-0.5, 0.78, 0.27, 0.28], [-0.4, 1.26, 0.27, 0.29], [-0.1, 1.55, 0.14, 0.16]], { n: 20, sides: 16, c0: 0.1, c1: 0.3 }), coat, { amp: 0.13, cell: 0.24, lift: pale * 0.8 });
-  tongue.mesh(tube([[0, 0, 0.12, 0.035], [0.12, -0.02, 0.13, 0.035], [0.2, -0.16, 0.13, 0.035], [0.2, -0.32, 0.1, 0.03]], { n: 8, sides: 10, c0: 0.1, c1: 0.3 }), 0xf2748c, { y: -0.02, z: 0.98, smooth: true, snow: 0, glow: 0.2 });
+  fleece(tail, tube([[0.1, -0.05, 0.11, 0.11], [-0.28, 0.24, 0.13, 0.14], [-0.52, 0.68, 0.18, 0.22], [-0.46, 1.12, 0.16, 0.22], [-0.2, 1.42, 0.06, 0.09]], { n: 20, sides: 16, c0: 0.1, c1: 0.3 }), coat, { amp: 0.13, cell: 0.24, lift: pale * 0.8 });
+  tongue.mesh(tube([[0, 0, 0.085, 0.025], [0.12, -0.02, 0.09, 0.025], [0.18, -0.14, 0.09, 0.025], [0.18, -0.26, 0.07, 0.02]], { n: 8, sides: 10, c0: 0.1, c1: 0.3 }), 0xb8606c, { y: 0.03, z: 0.99, smooth: true, snow: 0, mat: 'gloss' });
   const ear = (s: number) => {
     const b = new Builder();
-    fleece(b, tube([[0, 0.08, 0.1, 0.17], [0.02, -0.2, 0.13, 0.26], [0.05, -0.55, 0.15, 0.31], [0.06, -0.88, 0.12, 0.23]], { n: 14, sides: 18, c0: 0.25, c1: 0.35 }), kind === 'golden' ? { ...coat, main: 0xc07f3a, tip: 0xeab66a } : coat, { x: s * 0.06, amp: 0.09, cell: 0.22 });
+    fleece(b, tube([[0, 0.06, 0.07, 0.13], [0.02, -0.18, 0.09, 0.20], [0.04, -0.46, 0.10, 0.235], [0.05, -0.72, 0.07, 0.15]], { n: 14, sides: 18, c0: 0.25, c1: 0.35 }), kind === 'golden' ? { ...coat, deep: 0x86592e, main: 0x9f6f3d, tip: 0xbd9058 } : coat, { x: s * 0.06, amp: 0.09, cell: 0.22 });
     return b;
   };
   const leg = (front: boolean) => {
     const b = new Builder();
-    fleece(b, tube([[0, front ? 0.22 : 0.3, front ? 0.24 : 0.28, front ? 0.27 : 0.38], [0, -0.3, 0.22, front ? 0.24 : 0.29], [front ? 0 : -0.05, -0.68, 0.19, 0.2], [0, -1.0, 0.23, 0.25], [0.05, -1.22, 0.24, 0.29]], { n: 16, sides: 18, c0: 0.25, c1: 0.12 }), coat, { amp: 0.09, cell: 0.24 });
+    fleece(b, tube([[0, front ? 0.2 : 0.28, front ? 0.19 : 0.22, front ? 0.24 : 0.35], [0, -0.3, 0.165, front ? 0.185 : 0.25], [front ? 0 : -0.08, -0.68, 0.125, 0.14], [0, -1.0, 0.135, 0.15], [0.06, -1.21, 0.155, 0.21]], { n: 16, sides: 18, c0: 0.25, c1: 0.12 }), coat, { amp: 0.09, cell: 0.24 });
     return b;
   };
   return { torso, head, tail, tongue, ears: [ear(-1), ear(1)], legs: [leg(true), leg(true), leg(false), leg(false)] };
 }
 
-const WHITE = 0xfff6ea;
+const WHITE = 0xe6ded1;
 /** Tiger-stripe brindle, slightly wobbly, running around the barrel of the body. */
 const brindle = (x: number, y: number, z: number) => {
   const w = Math.sin(z * 17 + Math.sin(y * 7 + z * 3) * 1.5 + Math.abs(x) * 5) + 0.55 * Math.sin(z * 31 - y * 11 + x * 4);
-  return mix(0x35241f, 0xa56a3c, smooth(0.35, 1.0, w) * 0.9);
+  return mix(0x211713, 0x7c5030, smooth(0.35, 1.0, w) * 0.9);
 };
 
 function bostonParts() {
   const torso = new Builder(), head = new Builder(), tail = new Builder(), tongue = new Builder();
-  const coat = { smooth: true, snow: 0, glow: 0.035 }, white = { smooth: true, snow: 0, glow: 0.09 };
-  torso.mesh(tube([[-0.64, 0.02, 0.27, 0.27], [-0.42, 0.03, 0.33, 0.32], [-0.08, 0.05, 0.28, 0.27], [0.22, 0.0, 0.34, 0.37], [0.46, 0.03, 0.33, 0.37], [0.62, 0.12, 0.22, 0.26]], { n: 34, sides: 32, c0: 0.2, c1: 0.24 }),
+  const coat = { smooth: true, snow: 0, mat: 'fur' as const }, white = coat;
+  torso.mesh(tube([[-0.64, 0.02, 0.23, 0.24], [-0.42, 0.04, 0.29, 0.30], [-0.08, 0.08, 0.235, 0.235], [0.22, 0.0, 0.31, 0.37], [0.46, 0.03, 0.31, 0.37], [0.62, 0.12, 0.2, 0.25]], { n: 34, sides: 32, c0: 0.2, c1: 0.24 }),
     (x, y, z) => (z > 0.3 + y * 0.55 + Math.abs(x) * 0.55 || (y < -0.2 && z > -0.05) ? WHITE : brindle(x, y, z)), coat);
-  torso.mesh(tube([[0.32, 0.12, 0.27, 0.27], [0.48, 0.34, 0.25, 0.25], [0.55, 0.6, 0.23, 0.23]], { n: 10, sides: 20, c0: 0.1, c1: 0.2 }), WHITE, white);
-  tagged(torso, 0.36, 0.5, 0.3, 0.062, C.red, -0.42);
-  torso.sphere(0.1, C.gold, { y: 0.16, z: 0.82, smooth: true, detail: 1, snow: 0, glow: 0.5 });
+  torso.mesh(tube([[0.32, 0.12, 0.25, 0.27], [0.46, 0.34, 0.21, 0.23], [0.52, 0.6, 0.19, 0.2]], { n: 10, sides: 20, c0: 0.1, c1: 0.2 }), WHITE, white);
+  tagged(torso, 0.36, 0.49, 0.245, 0.042, C.red, -0.42);
+  torso.cyl(0.07, 0.07, 0.02, 12, 0xb0843f, { y: 0.16, z: 0.73, rx: Math.PI / 2 - 0.1, snow: 0, mat: 'metal' });
 
   // boxy head with a wide blaze running into a white muzzle
-  head.mesh(tube([[-0.26, 0.3, 0.36, 0.32], [-0.05, 0.34, 0.47, 0.4], [0.2, 0.33, 0.48, 0.4], [0.4, 0.28, 0.38, 0.32]], { n: 26, sides: 36, e: 2.7, c0: 0.4, c1: 0.34 }),
+  head.mesh(tube([[-0.24, 0.31, 0.29, 0.28], [-0.04, 0.35, 0.385, 0.35], [0.18, 0.34, 0.39, 0.345], [0.36, 0.28, 0.31, 0.27]], { n: 26, sides: 36, e: 2.7, c0: 0.4, c1: 0.34 }),
     (x, y, z) => (z > -0.2 && y > 0.3 && Math.abs(x) < 0.085 + Math.max(0, z - 0.1) * 0.12 || (z > 0.38 && y < 0.32 && Math.abs(x) < 0.27) ? WHITE : brindle(x * 1.4, y, z * 0.8)), coat);
   for (const s of [-1, 1]) {
-    head.sphere(0.21, WHITE, { x: s * 0.14, y: 0.13, z: 0.46, sy: 0.86, sz: 0.85, detail: 2, ...white }); // jowls
-    eye(head, s * 0.285, 0.36, 0.36, 0.155, 0x7a4a26);
+    head.sphere(0.165, WHITE, { x: s * 0.105, y: 0.15, z: 0.42, sy: 0.86, sz: 0.95, detail: 2, ...white }); // jowls
+    eye(head, s * 0.235, 0.375, 0.315, 0.1, 0x4a2c1a);
   }
-  head.sphere(0.17, WHITE, { y: 0.27, z: 0.5, sx: 1.1, sy: 0.7, sz: 0.75, detail: 1, ...white });
-  head.sphere(0.15, 0xe9d6d0, { y: 0.0, z: 0.42, sx: 1.35, sy: 0.6, detail: 1, ...white }); // chin
-  head.sphere(0.115, 0x130f18, { y: 0.29, z: 0.62, sx: 1.3, sy: 0.8, sz: 0.75, smooth: true, detail: 1, snow: 0 }).sphere(0.03, 0xdfe8ff, { x: -0.04, y: 0.345, z: 0.68, detail: 0, glow: 0.5 });
+  head.sphere(0.135, WHITE, { y: 0.26, z: 0.45, sx: 1.1, sy: 0.7, sz: 0.75, detail: 1, ...white });
+  head.sphere(0.115, 0xcdbdb4, { y: 0.04, z: 0.38, sx: 1.35, sy: 0.6, detail: 1, ...white }); // chin
+  head.sphere(0.078, 0x100d10, { y: 0.285, z: 0.555, sx: 1.3, sy: 0.8, sz: 0.75, smooth: true, detail: 1, snow: 0, mat: 'gloss' });
   tail.mesh(tube([[0.08, -0.04, 0.09, 0.09], [-0.1, 0.06, 0.085, 0.085], [-0.2, 0.2, 0.05, 0.05]], { n: 8, sides: 10 }), brindle, coat);
-  tongue.mesh(tube([[0, 0, 0.09, 0.03], [0.1, -0.03, 0.1, 0.03], [0.14, -0.2, 0.08, 0.025]], { n: 7, sides: 10, c0: 0.1, c1: 0.3 }), 0xf2748c, { y: 0.03, z: 0.55, smooth: true, snow: 0, glow: 0.2 });
+  tongue.mesh(tube([[0, 0, 0.065, 0.02], [0.08, -0.03, 0.07, 0.02], [0.11, -0.16, 0.055, 0.018]], { n: 7, sides: 10, c0: 0.1, c1: 0.3 }), 0xb8606c, { y: 0.06, z: 0.48, smooth: true, snow: 0, mat: 'gloss' });
   const ear = (s: number) => {
     const b = new Builder();
-    b.mesh(tube([[0, -0.08, 0.19, 0.08], [-0.01, 0.16, 0.18, 0.06], [-0.02, 0.4, 0.11, 0.045], [-0.02, 0.58, 0.035, 0.03]], { n: 12, sides: 14, c0: 0.1, c1: 0.14 }), brindle, { rz: -s * 0.2, ry: s * 0.18, ...coat });
-    b.mesh(tube([[0, 0.02, 0.12, 0.04], [0, 0.18, 0.11, 0.035], [-0.01, 0.4, 0.045, 0.025]], { n: 7, sides: 10, c0: 0.2, c1: 0.2 }), 0xf0a59f, { z: 0.045, rz: -s * 0.2, ry: s * 0.18, smooth: true, snow: 0, glow: 0.1 });
+    b.mesh(tube([[0, -0.08, 0.145, 0.07], [-0.01, 0.14, 0.14, 0.05], [-0.02, 0.36, 0.09, 0.035], [-0.02, 0.52, 0.025, 0.02]], { n: 12, sides: 14, c0: 0.1, c1: 0.14 }), brindle, { rz: -s * 0.2, ry: s * 0.18, ...coat });
+    b.mesh(tube([[0, 0.02, 0.095, 0.03], [0, 0.16, 0.085, 0.028], [-0.01, 0.36, 0.035, 0.02]], { n: 7, sides: 10, c0: 0.2, c1: 0.2 }), 0xa8756a, { z: 0.034, rz: -s * 0.2, ry: s * 0.18, smooth: true, snow: 0 });
     return b;
   };
   const leg = (front: boolean) => {
     const b = new Builder(), sock = front ? -0.26 : -0.5;
-    b.mesh(tube([[0, 0.14, front ? 0.14 : 0.16, front ? 0.17 : 0.25], [0, -0.16, 0.125, front ? 0.13 : 0.18], [front ? 0 : -0.05, -0.44, 0.09, 0.095], [0.01, -0.62, 0.1, 0.105], [0.05, -0.74, 0.12, 0.16]], { n: 16, sides: 14, c0: 0.25, c1: 0.12 }), (x, y, z) => (y < sock ? WHITE : brindle(x, y, z + 0.3)), coat);
+    b.mesh(tube([[0, 0.14, front ? 0.12 : 0.14, front ? 0.16 : 0.24], [0, -0.16, 0.095, front ? 0.105 : 0.16], [front ? 0 : -0.06, -0.44, 0.062, 0.07], [0.01, -0.62, 0.066, 0.075], [0.05, -0.74, 0.088, 0.13]], { n: 16, sides: 14, c0: 0.25, c1: 0.12 }), (x, y, z) => (y < sock ? WHITE : brindle(x, y, z + 0.3)), coat);
     return b;
   };
   return { torso, head, tail, tongue, ears: [ear(-1), ear(1)], legs: [leg(true), leg(true), leg(false), leg(false)] };
@@ -235,7 +257,7 @@ export class Dog {
   constructor(readonly kind: DogKind, readonly base = 0) {
     const small = kind === 'boston', sp = (this.spec = small ? BOSTON : DOODLE), parts = kind === 'boston' ? bostonParts() : doodleParts(kind);
     this.seed = kind === 'boston' ? 1.7 : kind === 'black' ? 4.1 : 0;
-    const grp = (b: Builder) => b.build({ actor: true });
+    const grp = (b: Builder) => { const g = b.build({ actor: true }); g.traverse((o) => { if ((o as THREE.Mesh).material === actorMaterial) (o as THREE.Mesh).material = coatMaterial; }); return g; };
     this.torso = grp(parts.torso); this.head = grp(parts.head); this.tail = grp(parts.tail); this.tongue = grp(parts.tongue);
     this.ears = parts.ears.map(grp); this.legs = parts.legs.map(grp);
     this.torso.rotation.order = 'YXZ'; this.tail.rotation.order = 'YXZ';
@@ -355,7 +377,7 @@ const GAP = [0, 0.35, 0.73];
 const HEARTS = 14;
 function heartMesh() {
   const s = new THREE.Shape(); s.moveTo(0, -0.42); s.bezierCurveTo(-0.62, 0, -0.42, 0.5, 0, 0.2); s.bezierCurveTo(0.42, 0.5, 0.62, 0, 0, -0.42);
-  const m = new THREE.InstancedMesh(new THREE.ShapeGeometry(s, 6), patchMaterial(new THREE.MeshBasicMaterial({ color: 0xff7d9c, side: THREE.DoubleSide }), { cut: false, key: 'heart' }), HEARTS);
+  const m = new THREE.InstancedMesh(new THREE.ShapeGeometry(s, 6), patchMaterial(new THREE.MeshBasicMaterial({ color: 0xc9505c, side: THREE.DoubleSide }), { cut: false, key: 'heart' }), HEARTS);
   m.frustumCulled = false; m.count = 0;
   return m;
 }

@@ -95,13 +95,13 @@ void main(){
   float e = clamp(1.0 - abs(vV), 0.0, 1.0), age = clamp(vAge, 0.0, 1.0); // antialiasing can sample outside the edge
   float silk = n(vec2(vAlong * 0.22 - uNow * 0.8, vV * 3.5 + vStrand * 9.0)); // long combed streaks
   float body = pow(e, 1.7) * (0.35 + 0.9 * silk) + pow(e, 9.0) * 0.55;
-  vec3 gold = mix(vec3(1.0, 0.56, 0.12), vec3(1.0, 0.34, 0.05), age);
+  vec3 gold = mix(vec3(1.0, 0.62, 0.24), vec3(0.95, 0.34, 0.08), age);
   float q = mod(vStrand + vAlong * 0.018 + uNow * 0.25, 4.0);
-  vec3 cs[4]; cs[0] = vec3(1.0, 0.55, 0.10); cs[1] = vec3(1.0, 0.17, 0.36); cs[2] = vec3(0.16, 0.52, 1.0); cs[3] = vec3(0.13, 0.80, 0.42);
+  vec3 cs[4]; cs[0] = vec3(1.0, 0.60, 0.20); cs[1] = vec3(1.0, 0.80, 0.52); cs[2] = vec3(0.50, 0.66, 0.90); cs[3] = vec3(1.0, 0.44, 0.12);
   int k = int(q); vec3 aur = mix(cs[k], cs[(k + 1) % 4], smoothstep(0.55, 1.0, fract(q)));
   float dust = step(0.90, h(floor(vec2(vAlong * 3.0, vV * 5.0 + 5.0)))) * (0.5 + 0.5 * sin(uNow * 14.0 + vAlong * 7.0));
   float fade = pow(1.0 - age, 1.5) * smoothstep(0.0, 0.05, age) * clamp(vK, 0.0, 1.3);
-  vec3 c = mix(gold, aur, clamp(vAurora, 0.0, 1.0)) * (body + dust * e * 1.4) * mix(vStrand < 0.5 ? 0.62 : 0.42, 0.62, vAurora);
+  vec3 c = mix(gold, aur, clamp(vAurora, 0.0, 1.0)) * (body + dust * e * 1.4) * mix(vStrand < 0.5 ? 0.46 : 0.30, 0.46, vAurora);
   fade *= uGlow * (1.0 - cityFog() * 0.7);
-  gl_FragColor = vec4(c * fade, min(0.6, body * fade * 0.62)); // a little cover keeps gold gold over blue snow
+  gl_FragColor = vec4(c * fade, min(0.6, body * fade * 0.42)); // a little cover keeps gold gold over blue snow
 }`;

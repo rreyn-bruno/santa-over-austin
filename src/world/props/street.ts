@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Builder, Color, P } from '../../kit/Builder';
-import { BULBS, C, WARM_BULBS } from '../../core/palette';
+import { C, WARM_BULBS } from '../../core/palette';
 import type { Rng } from '../../core/rng';
 import { BEND_PARS, FOG_PARS, worldUniforms } from '../../kit/shaders';
 import { FONT_DISPLAY, FONT_SIGN, fitText } from '../../kit/signs';
@@ -8,106 +8,129 @@ import { FONT_DISPLAY, FONT_SIGN, fitText } from '../../kit/signs';
 type V2 = [number, number];
 type V3 = [number, number, number];
 const css = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
-/** Cheap positional speckle so foliage and fibreglass aren't one flat colour. */
-const speck = (list: readonly number[]) => (x: number, y: number, z: number) =>
-  list[Math.floor(Math.abs(Math.sin(x * 91.7 + y * 47.3 + z * 73.1) * 9973)) % list.length];
-const NEEDLES = speck([0x2a8458, C.pine, 0x3f9d68]);
-const IRON = 0x1d3a3c;
+const IRON = 0x1c2a28, WIRE = 0x14161c;
+/** Blend two hex colours. */
+export function blend(a: number, b: number, t: number): number {
+  const ch = (s: number) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t) << s;
+  return ch(16) | ch(8) | ch(0);
+}
+/** Paint and cloth as they look outdoors: a little greyer and darker than the catalogue. */
+const worn = (c: number, t = 0.28) => blend(c, 0x2a2c30, t);
+/**
+ * An unseen lamp: adds real light to the baked light map at (x, y, z) without drawing anything. Use it for floodlights
+ * tucked behind parapets and for any height a ground pool cannot reach. r = reach.
+ */
+export function light(b: Builder, x: number, y: number, z: number, r: number, color: number, k = 0.4) { b.pool(x, z, r, color, k, y - 3.2, 0.001); }
 
 /* ------------------------------------------------ street furniture ------------------------------------------------ */
 
-/** Warm street lamp with a wreath and a pool of light. */
+/** Cast-iron street lamp with a four-sided glass lantern, a wreath and a tight pool of light. */
 export function lamp(b: Builder, x: number, z: number, o: { h?: number; color?: number; ry?: number; wreath?: boolean } = {}) {
-  const h = o.h ?? 5.5, col = o.color ?? C.amber;
+  const h = o.h ?? 5.5, col = o.color ?? C.amber, iron: P = { mat: 'plain', snow: 0, smooth: true }, sq = Math.PI / 4;
   b.push(x, 0, z, o.ry ?? 0);
-  // cast-iron base, fluted post, collar, acorn globe with a snow-catching cap
-  b.cyl(0.2, 0.36, 0.7, 6, IRON, { snow: 0.3 }).cyl(0.09, 0.14, h - 0.7, 5, IRON, { y: 0.7, snow: 0 });
-  b.cyl(0.3, 0.14, 0.24, 6, IRON, { y: h - 0.2, snow: 0 });
-  b.cyl(0.42, 0.27, 0.55, 6, col, { y: h + 0.04, glow: 0.95 }).cone(0.6, 0.42, 6, IRON, { y: h + 0.58 });
-  b.sphere(0.1, C.gold, { y: h + 1.04, detail: 0, snow: 0 });
-  b.halo(0, h + 0.35, 0, col, 6, 0.32).pool(0, 0, 6.5, col, 0.42);
-  if (o.wreath !== false) wreath(b, 0, h * 0.72, 0.22, 0.55, 0);
+  // stepped foot, slim tapering post with a collar, cradle
+  b.cyl(0.3, 0.36, 0.2, 8, IRON, { mat: 'plain', snow: 0.8 }).cyl(0.11, 0.25, 0.8, 8, IRON, { ...iron, y: 0.2 }).cyl(0.065, 0.1, h - 1.1, 6, IRON, { ...iron, y: 1 });
+  b.cyl(0.24, 0.07, 0.3, 4, IRON, { y: h - 0.26, ry: sq, mat: 'plain', snow: 0 });
+  // lantern: glass that is hottest near the flame, four glazing bars, vented roof with snow on it
+  b.cyl(0.4, 0.25, 0.68, 4, (_x, y) => (y < 0.4 ? blend(col, 0xfff3da, 0.55) : blend(col, 0x5a3214, 0.35)), { y: h + 0.04, ry: sq, glow: 0.5, snow: 0, mat: 'plain' });
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + sq, c = Math.cos(a), k = Math.sin(a); b.rod([c * 0.26, h, k * 0.26], [c * 0.42, h + 0.74, k * 0.42], 0.03, IRON, { sides: 3, snow: 0, mat: 'plain' }); }
+  b.cyl(0.15, 0.52, 0.3, 4, IRON, { y: h + 0.72, ry: sq, mat: 'plain', snow: 1 }).cone(0.13, 0.34, 4, IRON, { y: h + 1.02, ry: sq, mat: 'plain', snow: 0.4 });
+  b.bulb(0, h + 0.34, 0, col, 1.5, 0).halo(0, h + 0.34, 0, col, 4.2, 0.17).pool(0, 0, 4.9, col, 0.4);
+  if (o.wreath !== false) wreath(b, 0, h * 0.72, 0.16, 0.44, 0);
   b.pop();
 }
 /** Evergreen wreath with red bow, centred at (x,y,z), facing +z before ry. */
 export function wreath(b: Builder, x: number, y: number, z: number, r: number, ry = 0) {
-  b.push(x, y, z, ry).torus(r, r * 0.3, NEEDLES, { segs: 13, sides: 4, snow: 0.55, glow: 0.07 });
-  b.push(0, -r * 0.92, r * 0.34);
+  b.push(x, y, z, ry).torus(r, r * 0.27, C.pine, { segs: 14, sides: 5, snow: 0.8, mat: 'needles', smooth: true });
+  b.push(0, -r * 0.9, r * 0.3);
+  const silk: P = { mat: 'cloth', snow: 0, smooth: true };
   for (const s of [-1, 1]) {
-    b.cone(r * 0.27, r * 0.56, 4, C.red, { x: s * r * 0.5, rz: s * Math.PI / 2, sz: 0.5, snow: 0, glow: 0.16 }); // bow loops
-    b.box(r * 0.17, r * 0.62, r * 0.06, C.berry, { x: s * r * 0.2, y: -r * 0.62, rz: s * 0.28, snow: 0, glow: 0.16 }); // tails
+    b.cone(r * 0.2, r * 0.5, 5, C.red, { ...silk, x: s * r * 0.45, y: r * 0.04, rz: s * Math.PI / 2, sz: 0.55 }); // bow loops
+    b.box(r * 0.13, r * 0.66, r * 0.04, C.berry, { x: s * r * 0.15, y: -r * 0.66, rz: s * 0.24, snow: 0, mat: 'cloth' }); // tails
   }
-  b.sphere(r * 0.16, C.gold, { z: r * 0.06, detail: 0, snow: 0 }).pop();
-  for (let i = 0; i < 6; i++) { const a = i * 1.047 + 0.1; if (i !== 4) b.bulb(Math.cos(a) * r, Math.sin(a) * r, r * 0.36, BULBS[i % 5], Math.max(0.3, r * 0.5)); }
+  b.pop();
+  for (let i = 0; i < 6; i++) { const a = i * 1.047 + 0.1; if (i !== 4) b.bulb(Math.cos(a) * r, Math.sin(a) * r, r * 0.34, WARM_BULBS[i % 3], Math.max(0.26, r * 0.36), 0.4); }
   b.pop();
 }
 /** Evergreen swag with lights between two points. */
-export function garland(b: Builder, p: V3, q: V3, sag = 0.5, bulbs: readonly number[] = BULBS) {
+export function garland(b: Builder, p: V3, q: V3, sag = 0.5, bulbs: readonly number[] = WARM_BULBS) {
   const n = Math.max(3, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / 0.85));
   let a = p;
   for (let i = 1; i <= n; i++) {
     const t = i / n, c: V3 = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t - sag * 4 * t * (1 - t), p[2] + (q[2] - p[2]) * t];
-    b.rod(a, c, 0.26, i % 2 ? C.pine : 0x2c8058, { r2: 0.13, snow: 0.6, sides: 4, glow: 0.08 }); a = c;
+    b.rod(a, c, i % 2 ? 0.2 : 0.16, i % 2 ? C.pine : C.pineDark, { r2: i % 2 ? 0.15 : 0.19, snow: 0.8, sides: 5, mat: 'needles', smooth: true }); a = c;
   }
-  b.push(0, 0, 0).lights([p[0], p[1] - 0.08, p[2] + 0.12], [q[0], q[1] - 0.08, q[2] + 0.12], bulbs, { sag, gap: 0.75, size: 0.62 }).pop();
+  b.lights([p[0], p[1] - 0.06, p[2] + 0.12], [q[0], q[1] - 0.06, q[2] + 0.12], bulbs, { sag, gap: 0.75, size: 0.5, twinkle: 0.4 });
 }
 /** Wrapped present sitting at y. */
 export function gift(b: Builder, x: number, y: number, z: number, s: number, color: number = C.red, ribbon: number = C.gold, ry = 0) {
-  b.push(x, y, z, ry, s).box(0.94, 0.62, 0.94, color, { snow: 0, glow: 0.1 }).box(1.04, 0.2, 1.04, color, { y: 0.6, snow: 0.35, glow: 0.1 });
-  b.box(1.06, 0.815, 0.2, ribbon, { snow: 0, glow: 0.1 }).box(0.2, 0.815, 1.06, ribbon, { snow: 0, glow: 0.1 });
-  for (const k of [-1, 1]) b.torus(0.17, 0.06, ribbon, { x: k * 0.17, y: 0.94, rz: k * 0.5, ry: k * 0.3, segs: 7, sides: 3, snow: 0, glow: 0.1 });
-  b.sphere(0.1, ribbon, { y: 0.88, detail: 0, snow: 0, glow: 0.1 }).pop();
+  const paper = worn(color, 0.12), silk: P = { mat: 'cloth', snow: 0 };
+  b.push(x, y, z, ry, s).box(0.94, 0.62, 0.94, paper, { snow: 0, mat: 'plain' }).box(1.02, 0.18, 1.02, paper, { y: 0.61, snow: 0.45, mat: 'plain' });
+  b.box(1.04, 0.8, 0.16, ribbon, silk).box(0.16, 0.8, 1.04, ribbon, silk);
+  for (const k of [-1, 1]) b.torus(0.17, 0.05, ribbon, { ...silk, x: k * 0.17, y: 0.93, rz: k * 0.5, ry: k * 0.3, segs: 9, sides: 4, smooth: true });
+  b.sphere(0.09, ribbon, { ...silk, y: 0.87, detail: 0 }).pop();
 }
-/** Striped cane; the hook opens toward local +x. */
+/** Painted wooden cane with stripes that wind round it; the hook opens toward local +x. */
 export function candyCane(b: Builder, x: number, z: number, h = 2, ry = 0) {
-  const r = h * 0.07, R = h * 0.17, n = 7, straight = h - R - r;
-  b.push(x, 0, z, ry);
-  for (let i = 0; i < n; i++) b.cyl(r, r, straight / n, 6, i % 2 ? C.red : C.cream, { y: (i * straight) / n, snow: 0, glow: 0.12 });
-  let a: V3 = [0, straight, 0];
-  for (let i = 1; i <= 6; i++) {
-    const t = Math.PI - (i / 6) * Math.PI * 1.12, c: V3 = [R + Math.cos(t) * R, straight + Math.sin(t) * R, 0];
-    b.rod(a, c, r * 1.02, i % 2 ? C.red : C.cream, { sides: 6, snow: 0, glow: 0.12 }); a = c;
+  const r = h * 0.052, R = h * 0.16, up = h - R - r, S = 6, rows = 26, along = up + Math.PI * 1.1 * R;
+  const at = (k: number, i: number): V3 => {
+    const d = (k / rows) * along, a = (i / S) * Math.PI * 2, c = Math.cos(a) * r, w = Math.sin(a) * r;
+    if (d < up) return [c, d, w];
+    const t = Math.PI - (d - up) / R; return [R + Math.cos(t) * (R - c), up + Math.sin(t) * (R - c), w];
+  };
+  const tri: [number[], number[]] = [[], []];
+  for (let k = 0; k < rows; k++) for (let i = 0; i < S; i++) {
+    const p = at(k, i), q = at(k, i + 1), u = at(k + 1, i), v = at(k + 1, i + 1);
+    tri[(k + i) % 6 < 3 ? 0 : 1].push(...p, ...u, ...q); tri[(k + i + 1) % 6 < 3 ? 0 : 1].push(...q, ...u, ...v);
   }
+  b.push(x, 0, z, ry);
+  tri.forEach((t, i) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3)); g.computeVertexNormals();
+    b.mesh(g, i ? 0xd8d2c4 : C.red, { snow: 0.7, mat: 'plain' }); g.dispose();
+  });
   b.pop();
 }
 /** Snowman; hat 'cowboy' wears a Stetson. */
 export function snowman(b: Builder, x: number, z: number, s = 1, o: { hat?: 'cowboy' | 'top'; ry?: number } = {}) {
+  const pack: P = { snow: 1, smooth: true, mat: 'plain', glow: 0.1 }, coal: P = { detail: 0, snow: 0, mat: 'plain' } as P, S = 0xe4ebf5, wool: P = { mat: 'cloth', snow: 0, smooth: true };
   b.push(x, 0, z, o.ry ?? 0, s);
-  b.sphere(0.92, 0xf0f2ff, { snow: 1, glow: 0.12, y: 0.74, sy: 0.92, smooth: true }).sphere(0.66, 0xf0f2ff, { snow: 1, glow: 0.12, y: 1.92, smooth: true, detail: 0 }).sphere(0.47, 0xf0f2ff, { snow: 1, glow: 0.12, y: 2.84, smooth: true });
-  b.cone(0.1, 0.62, 5, 0xff8a3c, { y: 2.82, z: 0.38, rx: Math.PI / 2, snow: 0, glow: 0.3 });
+  // hand-rolled: never quite round, never quite straight, a ruff of loose snow at the foot
+  b.sphere(0.94, S, { ...pack, y: 0.7, sy: 0.86, sx: 1.05 }).sphere(0.67, S, { ...pack, x: 0.05, y: 1.83, sx: 1.04, detail: 0 }).sphere(0.46, S, { ...pack, x: -0.02, y: 2.74, sy: 0.95 }).cyl(0.75, 1.25, 0.2, 16, S, { ...pack, y: -0.02 });
+  b.cone(0.075, 0.5, 6, 0xc26a2c, { y: 2.72, z: 0.4, rx: Math.PI / 2 + 0.1, snow: 0, smooth: true, mat: 'plain' });
   for (const k of [-1, 1]) {
-    b.sphere(0.075, C.ink, { x: k * 0.17, y: 2.98, z: 0.41, detail: 0, snow: 0 });
-    b.rod([k * 0.55, 2.05, 0], [k * 1.25, 2.6, 0.15], 0.05, C.bark, { sides: 4, snow: 0.4 }).rod([k * 1.02, 2.42, 0.1], [k * 1.38, 2.42, 0.3], 0.035, C.bark, { sides: 3, snow: 0 });
-    b.sphere(0.05, C.ink, { x: k * 0.12, y: 2.62, z: 0.42, detail: 0, snow: 0 });
+    b.sphere(0.062, C.ink, { ...coal, x: k * 0.16, y: 2.87, z: 0.4 });
+    b.rod([k * 0.55, 1.98, 0], [k * 1.3, 2.5 + k * 0.06, 0.15], 0.04, C.bark, { r2: 0.025, sides: 4, snow: 0.6 }).rod([k * 1.05, 2.34, 0.1], [k * 1.4, 2.3, 0.3], 0.025, C.bark, { sides: 3, snow: 0 });
+    b.sphere(0.04, C.ink, { ...coal, x: k * 0.11, y: 2.54, z: 0.42 });
   }
-  b.sphere(0.05, C.ink, { y: 2.59, z: 0.44, detail: 0, snow: 0 });
-  for (const y of [1.72, 2.02]) b.sphere(0.075, C.ink, { y, z: 0.64, detail: 0, snow: 0 });
-  b.torus(0.44, 0.13, C.red, { y: 2.42, rx: Math.PI / 2, snow: 0, glow: 0.12, segs: 10, sides: 5 }).box(0.26, 0.8, 0.09, C.red, { glow: 0.12, x: 0.3, y: 1.62, z: 0.56, rz: 0.14, rx: -0.1, snow: 0 }).box(0.27, 0.12, 0.1, C.cream, { x: 0.25, y: 1.72, z: 0.57, rz: 0.14, rx: -0.1, snow: 0 });
-  if (o.hat === 'cowboy') stetson(b, 0, 3.14, 0, 0.62, 0xa8703f, C.red, { snow: 0.4, glow: 0.1 });
-  else b.cyl(0.62, 0.62, 0.08, 10, C.ink, { y: 3.18 }).cyl(0.42, 0.38, 0.66, 10, C.ink, { y: 3.24 }).cyl(0.41, 0.41, 0.15, 10, C.red, { y: 3.27, snow: 0 });
+  b.sphere(0.04, C.ink, { ...coal, y: 2.51, z: 0.44 });
+  for (const y of [1.62, 1.96]) b.sphere(0.065, C.ink, { ...coal, x: 0.05, y, z: y < 1.8 ? 0.63 : 0.65 });
+  b.torus(0.41, 0.11, C.berry, { ...wool, y: 2.35, rx: Math.PI / 2, segs: 12, sides: 5 }).box(0.22, 0.78, 0.07, C.berry, { x: 0.27, y: 1.58, z: 0.6, rz: 0.12, rx: -0.12, snow: 0, mat: 'cloth' });
+  if (o.hat === 'cowboy') stetson(b, 0, 3.02, 0, 0.6, 0x6b4a30, 0x3a1c18, { snow: 0.8 });
+  else b.cyl(0.6, 0.6, 0.06, 12, C.ink, { y: 3.06, mat: 'cloth' }).cyl(0.41, 0.37, 0.62, 12, C.ink, { y: 3.12, mat: 'cloth' }).cyl(0.395, 0.38, 0.12, 12, C.berry, { y: 3.15, snow: 0, mat: 'cloth' });
   b.pop();
 }
-/** Parked car facing +-x, with snow on the roof. */
+/** Parked car facing +-x: dark glass, lamps off, a night's snow on the roof and bonnet. */
 export function car(b: Builder, x: number, z: number, ry: number, color: number, o: { tree?: boolean; rng?: Rng } = {}) {
-  const wagon = o.rng ? o.rng() < 0.4 : false, k = wagon ? 0.45 : 0;
+  const wagon = o.rng ? o.rng() < 0.4 : false, k = wagon ? 0.5 : 0, paint = worn(color, 0.05), P0: P = { mat: 'gloss' };
+  const arch = (cx: number): V2[] => [0, 1, 2, 3, 4].map((i): V2 => { const a = Math.PI - (i * Math.PI) / 4; return [cx + Math.cos(a) * 0.5, 0.4 + Math.sin(a) * 0.46]; });
   b.push(x, 0, z, ry);
-  // body in side profile, glasshouse, roof
-  b.extrude([[-2.1, 0.42], [2.1, 0.42], [2.18, 0.72], [2.05, 1.02], [1.15, 1.18], [-1.75, 1.2], [-2.12, 1.08], [-2.2, 0.75]], 1.86, color, { snow: 0.7, glow: 0.07 });
-  b.extrude([[-1.55 - k, 1.15], [1.05, 1.15], [0.45, 1.82], [-1.05 - k, 1.82]], 1.6, 0x2b3566, { snow: 0 });
-  b.box(1.62 + k, 0.13, 1.66, color, { x: -0.3 - k / 2, y: 1.8, snow: 1 });
-  b.box(0.12, 0.66, 1.64, color, { x: -0.35, y: 1.16, snow: 0 });
-  for (const sx of [-1.28, 1.3]) for (const sz of [-0.94, 0.94]) {
-    b.cyl(0.43, 0.43, 0.28, 8, 0x17172e, { x: sx, y: 0.43, z: sz - 0.14, rx: Math.PI / 2, snow: 0 });
-    b.cyl(0.2, 0.2, 0.3, 6, C.snowShade, { x: sx, y: 0.43, z: sz - 0.15, rx: Math.PI / 2, snow: 0 });
-  }
-  for (const sz of [-0.62, 0.62]) b.box(0.08, 0.22, 0.34, C.cream, { x: 2.13, y: 0.72, z: sz, glow: 0.5 }).box(0.08, 0.2, 0.34, C.red, { x: -2.17, y: 0.76, z: sz, glow: 0.45 });
-  b.box(0.16, 0.16, 1.9, C.snowShade, { x: 2.16, y: 0.46, snow: 0.5 }).box(0.16, 0.16, 1.9, C.snowShade, { x: -2.16, y: 0.46, snow: 0.5 });
+  // lower body with real wheel arches, then a narrower shoulder line
+  b.extrude([[-2.12, 0.36], ...arch(-1.3), ...arch(1.3), [2.12, 0.36], [2.2, 0.62], [2.14, 0.86], [-2.16, 0.9], [-2.2, 0.62]], 1.8, paint, { ...P0, snow: 0 });
+  b.loft([[-2.16, 0.88, 0.9], [2.14, 0.84, 0.9], [2.14, 0.84, -0.9], [-2.16, 0.88, -0.9]], [[-2.02, 1.14, 0.8], [1.96, 1.02, 0.8], [1.96, 1.02, -0.8], [-2.02, 1.14, -0.8]], paint, { ...P0, snow: 0.95 });
+  // glasshouse leaning inward on every side, pillars, roof under snow
+  const lo = 1.08, hi = 1.62, x0 = -1.7 - k * 0.6, x1 = 1.12, u0 = -1.12 - k, u1 = 0.36;
+  b.loft([[x0, lo, 0.78], [x1, lo, 0.78], [x1, lo, -0.78], [x0, lo, -0.78]], [[u0, hi, 0.6], [u1, hi, 0.6], [u1, hi, -0.6], [u0, hi, -0.6]], 0x0c1016, { ...P0, snow: 0 });
+  for (const s of [-1, 1]) for (const [a, c] of [[x0, u0], [x1, u1], [-0.35, -0.35]]) b.rod([a, lo, s * 0.79], [c, hi, s * 0.61], 0.045, paint, { ...P0, sides: 3, snow: 0 });
+  b.loft([[u0 - 0.06, hi, 0.65], [u1 + 0.08, hi, 0.65], [u1 + 0.08, hi, -0.65], [u0 - 0.06, hi, -0.65]], [[u0 + 0.12, hi + 0.13, 0.5], [u1 - 0.12, hi + 0.13, 0.5], [u1 - 0.12, hi + 0.13, -0.5], [u0 + 0.12, hi + 0.13, -0.5]], paint, { snow: 1 });
+  for (const sx of [-1.3, 1.3]) for (const sz of [-1, 1]) b.cyl(0.38, 0.38, 0.24, 10, 0x101114, { x: sx, y: 0.38, z: sz * 0.76, rx: Math.PI / 2, snow: 0, mat: 'plain' }).cyl(0.2, 0.2, 0.26, 7, 0x7c828a, { x: sx, y: 0.38, z: sz * 0.76 + (sz > 0 ? 0 : -0.02), rx: Math.PI / 2, snow: 0, mat: 'metal' });
+  for (const sz of [-0.6, 0.6]) b.box(0.06, 0.17, 0.34, 0xb9c0c8, { x: 2.17, y: 0.66, z: sz, snow: 0, mat: 'gloss' }).box(0.06, 0.15, 0.36, 0x5a1014, { x: -2.18, y: 0.7, z: sz, snow: 0, mat: 'gloss' });
+  b.box(0.12, 0.13, 1.76, 0x8b9198, { x: 2.18, y: 0.42, snow: 0.6, mat: 'metal' }).box(0.12, 0.13, 1.76, 0x8b9198, { x: -2.18, y: 0.42, snow: 0.6, mat: 'metal' });
   if (o.tree) {
-    // the tree rides trunk-first, tied down with red string
-    b.push(-0.4, 2.42, 0);
-    b.rod([1.3, 0, 0], [2.1, 0, 0], 0.14, C.bark, { snow: 0 });
-    for (let i = 0; i < 3; i++) b.rod([1.5 - i * 0.95, 0, 0], [-0.1 - i * 0.95, 0, 0], 0.72 - i * 0.17, i % 2 ? C.pine : C.pineDark, { r2: 0.08, sides: 7, snow: 0.7 });
-    for (const rx of [0.75, -0.35]) b.torus(0.62, 0.05, C.red, { x: rx, ry: Math.PI / 2, segs: 10, sides: 3, snow: 0 });
+    // the tree rides trunk-first, tied down with string
+    b.push(-0.4, 2.2, 0);
+    b.rod([1.3, 0, 0], [2.1, 0, 0], 0.12, C.bark, { snow: 0 });
+    for (let i = 0; i < 3; i++) b.rod([1.5 - i * 0.95, 0, 0], [-0.1 - i * 0.95, 0, 0], 0.62 - i * 0.15, i % 2 ? C.pine : C.pineDark, { r2: 0.1, sides: 9, snow: 0.8, mat: 'needles', smooth: true });
+    for (const rx of [0.75, -0.35]) b.torus(0.54, 0.03, 0xb8a582, { x: rx, ry: Math.PI / 2, segs: 10, sides: 3, snow: 0 });
     b.pop();
   }
   b.pop();
@@ -154,8 +177,9 @@ export function stetson(b: Builder, x: number, y: number, z: number, s: number, 
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals();
+  p = { mat: 'cloth', ...p }; // felt
   b.push(x, y, z, 0, s).mesh(g, color, p); g.dispose();
-  skin(b, [{ y: 0, a: 0.62, b: 0.7 }, { y: 0.45, a: 0.6, b: 0.68 }, { y: 0.9, a: 0.46, b: 0.6 }, { y: 1.08, a: 0.3, b: 0.5 }, { y: 0.92, a: 0.1, b: 0.36 }], 10, color, p);
+  skin(b, [{ y: 0, a: 0.62, b: 0.7 }, { y: 0.45, a: 0.6, b: 0.68 }, { y: 0.9, a: 0.46, b: 0.6 }, { y: 1.08, a: 0.3, b: 0.5 }, { y: 0.92, a: 0.1, b: 0.36 }], 12, color, { smooth: true, ...p });
   skin(b, [{ y: 0.06, a: 0.655, b: 0.735 }, { y: 0.27, a: 0.65, b: 0.73 }], 10, band, { ...p, snow: 0 });
   b.pop();
 }
@@ -175,7 +199,7 @@ export type OutlineId = keyof typeof OUTLINES;
 /** Bent glass tube along [x,y][] in the local xy plane at depth z. */
 export function neon(b: Builder, pts: V2[], color: number, o: { s?: number; r?: number; z?: number; x?: number; y?: number; glow?: number; closed?: boolean } = {}) {
   const s = o.s ?? 1, n = o.closed === false ? pts.length - 1 : pts.length, at = (i: number): V3 => [(o.x ?? 0) + pts[i % pts.length][0] * s, (o.y ?? 0) + pts[i % pts.length][1] * s, o.z ?? 0];
-  for (let i = 0; i < n; i++) b.rod(at(i), at(i + 1), o.r ?? 0.08, color, { glow: o.glow ?? 0.8, sides: 4 });
+  for (let i = 0; i < n; i++) b.rod(at(i), at(i + 1), o.r ?? 0.08, color, { glow: o.glow ?? 0.62, sides: 4, mat: 'plain' });
 }
 /** Trace an outline into a canvas path; (x, y) = bottom centre in pixels. */
 export function traceOutline(g: CanvasRenderingContext2D, id: OutlineId, x: number, y: number, s: number, flip = 1) {
@@ -199,62 +223,69 @@ export function neonText(g: CanvasRenderingContext2D, text: string, x: number, y
 export interface BoardLine { t: string; px: number; y: number; color?: number; font?: 'display' | 'sign'; neon?: boolean; x?: number; maxW?: number }
 /** Enamel / wood sign board with one or more fitted lines. Sizes and y are fractions of the board height. */
 export function board(b: Builder, key: string, w: number, h: number, bg: number, lines: BoardLine[], p: P & { ppu?: number; both?: boolean; border?: number; radius?: number; back?: number; extra?: (g: CanvasRenderingContext2D, w: number, h: number) => void } = {}) {
-  const { x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0 } = p, back = p.back ?? 0x2a2346;
+  const { x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0 } = p, back = p.back ?? 0x2a211c, lit = lines.some((l) => l.neon);
   b.pushR(x, y, z, rx, ry, rz);
-  if (back >= 0) b.box(w + 0.24, h + 0.24, 0.24, back, { y: -0.12, z: p.both ? 0 : -0.1, snow: 1 });
+  if (back >= 0) b.box(w + 0.24, h + 0.24, 0.24, back, { y: -0.12, z: p.both ? 0 : -0.1, snow: 1, mat: 'wood' });
   const draw = (g: CanvasRenderingContext2D, pw: number, ph: number) => {
     const r = (p.radius ?? 0.12) * ph;
-    g.fillStyle = css(bg); g.fillRect(0, 0, pw, ph);
-    if (p.border !== undefined) { g.strokeStyle = css(p.border); g.lineWidth = ph * 0.035; g.beginPath(); g.roundRect(ph * 0.06, ph * 0.06, pw - ph * 0.12, ph * 0.88, r); g.stroke(); }
+    g.fillStyle = css(worn(bg)); g.fillRect(0, 0, pw, ph);
+    // boards, brush marks and a grubby lower edge
+    for (let i = 0; i < 26; i++) { const k = Math.abs(Math.sin(i * 12.9 + pw) * 43758.5) % 1; g.fillStyle = i % 2 ? 'rgba(0,0,0,.07)' : 'rgba(255,240,220,.035)'; g.fillRect(0, k * ph, pw, ph * (0.01 + 0.05 * ((k * 17) % 1))); }
+    const dirt = g.createLinearGradient(0, 0, 0, ph); dirt.addColorStop(0, 'rgba(255,236,200,.06)'); dirt.addColorStop(0.5, 'rgba(0,0,0,0)'); dirt.addColorStop(1, 'rgba(0,0,0,.32)'); g.fillStyle = dirt; g.fillRect(0, 0, pw, ph);
+    if (p.border !== undefined) { g.strokeStyle = css(worn(p.border, 0.2)); g.lineWidth = ph * 0.022; g.beginPath(); g.roundRect(ph * 0.06, ph * 0.06, pw - ph * 0.12, ph * 0.88, r); g.stroke(); }
     p.extra?.(g, pw, ph);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     for (const l of lines) {
       const font = l.font === 'sign' ? FONT_SIGN : FONT_DISPLAY, wt = l.font === 'sign' ? '700' : '400', mx = (l.maxW ?? 0.9) * pw, lx = (l.x ?? 0.5) * pw;
       if (l.neon) neonText(g, l.t, lx, l.y * ph, mx, l.px * ph, l.color ?? C.cream, font, wt);
-      else { g.fillStyle = css(l.color ?? C.cream); g.textAlign = 'center'; fitText(g, l.t, lx, l.y * ph, mx, l.px * ph, font, wt); }
+      else { g.fillStyle = css(blend(l.color ?? C.cream, 0x6a5a48, 0.12)); g.textAlign = 'center'; fitText(g, l.t, lx, l.y * ph, mx, l.px * ph, font, wt); }
     }
   };
-  const q = { glow: p.glow ?? 0.5, ppu: p.ppu ?? 32, z: p.both ? 0.08 : 0.03 };
+  const q = { glow: (p.glow ?? 0.4) * (lit ? 0.85 : 0.62), ppu: p.ppu ?? 32, z: p.both ? 0.08 : 0.03 };
   b.sign(key, w, h, draw, q);
   if (p.both) b.push(0, 0, 0, Math.PI).sign(key, w, h, draw, q).pop();
   b.pop();
 }
 /** Chaser bulbs round a w x h frame; origin bottom centre. */
-export function bulbFrame(b: Builder, w: number, h: number, z: number, colors: readonly number[] = WARM_BULBS, gap = 0.8, size = 0.6) {
+export function bulbFrame(b: Builder, w: number, h: number, z: number, colors: readonly number[] = WARM_BULBS, gap = 0.8, size = 0.5) {
   const c: V3[] = [[-w / 2, 0, z], [w / 2, 0, z], [w / 2, h, z], [-w / 2, h, z]];
-  for (let i = 0; i < 4; i++) b.lights(c[i], c[(i + 1) % 4], colors, { gap, size, twinkle: 0.85 });
+  for (let i = 0; i < 4; i++) b.lights(c[i], c[(i + 1) % 4], colors, { gap, size, twinkle: 0.35 });
 }
 /** Soft coloured haze standing upright (faces +z before ry): neon spill, stage light. Unlike a halo it has no hot centre. */
 export function haze(b: Builder, x: number, y: number, z: number, r: number, color: number, strength = 0.4, ry = 0, rh = r) {
-  b.pushR(x, y, z, Math.PI / 2, ry, 0).pool(0, 0, r, color, strength, 0, rh).pop();
+  b.pushR(x, y, z, Math.PI / 2, ry, 0).pool(0, 0, r, color, strength * 0.7, 0, rh).pop();
 }
 /** Wire with evenly spaced bulbs: the classic beer-garden strand. */
 export function strand(b: Builder, a: V3, c: V3, colors: readonly number[] = WARM_BULBS, o: { sag?: number; gap?: number; size?: number; twinkle?: number } = {}) {
   const sag = o.sag ?? 0.9, n = 6; let q = a;
   for (let i = 1; i <= n; i++) {
     const t = i / n, k: V3 = [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t - sag * 4 * t * (1 - t) + 0.08, a[2] + (c[2] - a[2]) * t];
-    b.rod(q, k, 0.03, 0x2b2748, { snow: 0, sides: 3 }); q = k;
+    b.rod(q, k, 0.025, WIRE, { snow: 0, sides: 3 }); q = k;
   }
-  b.lights(a, c, colors, { sag, gap: o.gap ?? 1.15, size: o.size ?? 0.85, twinkle: o.twinkle ?? 0.35 });
+  b.lights(a, c, colors, { sag, gap: o.gap ?? 1.15, size: (o.size ?? 0.8) * 0.85, twinkle: o.twinkle ?? 0.25 });
 }
-/** Striped scalloped awning on a wall facing +z; (x,y) = centre of its top edge, wall at z. */
+/** Canvas awning on a wall facing +z; (x,y) = centre of its top edge, wall at z. Woven stripes, iron frame, a dusting of snow. */
 export function awning(b: Builder, x: number, y: number, z: number, w: number, depth: number, c1: number, c2: number, drop = 0.9) {
   const n = Math.max(4, Math.round(w / 0.8)), k = w / n, len = Math.hypot(depth, drop), a = Math.atan2(drop, depth);
+  const cloth = worn(c1, 0.3), stripe = blend(worn(c2, 0.3), cloth, 0.45), edge = blend(cloth, 0x000000, 0.25);
   for (let i = 0; i < n; i++) {
-    const cx = x - w / 2 + k * (i + 0.5), col = i % 2 ? c2 : c1;
-    b.box(k, 0.09, len, col, { x: cx, y: y - drop / 2, z: z + depth / 2, rx: a, snow: 0.25, glow: 0.16 });
-    b.extrude([[-k / 2, 0], [-k / 2, -0.28], [0, -0.45], [k / 2, -0.28], [k / 2, 0]], 0.07, col, { x: cx, y: y - drop + 0.03, z: z + depth, snow: 0, glow: 0.2 });
+    const cx = x - w / 2 + k * (i + 0.5), col = i % 2 ? stripe : cloth;
+    b.box(k, 0.05, len, col, { x: cx, y: y - drop / 2, z: z + depth / 2, rx: a, snow: 0.55, mat: 'cloth' });
+    b.extrude([[-k / 2, 0], [-k / 2, -0.26], [-k / 4, -0.33], [k / 4, -0.33], [k / 2, -0.26], [k / 2, 0]], 0.04, col, { x: cx, y: y - drop + 0.03, z: z + depth, snow: 0, mat: 'cloth' });
   }
+  b.rod([x - w / 2, y - drop + 0.02, z + depth], [x + w / 2, y - drop + 0.02, z + depth], 0.035, edge, { sides: 4, snow: 0.8 });
+  for (const s of [-1, 1]) b.rod([x + s * w / 2, y - drop, z + depth], [x + s * w / 2, y - drop - 0.35, z], 0.03, IRON, { sides: 3, snow: 0, mat: 'metal' });
 }
 /** Six-seat picnic table along local x. */
 export function picnicTable(b: Builder, x: number, z: number, ry: number, color: number = C.wood, L = 3.4) {
+  const top = worn(color, 0.3);
   b.push(x, 0, z, ry);
-  for (const k of [-0.42, 0, 0.42]) b.box(L, 0.12, 0.38, color, { y: 1.25, z: k, snow: 0.35 });
+  for (const k of [-0.42, 0, 0.42]) b.box(L, 0.1, 0.38, top, { y: 1.26, z: k, snow: 0.55, mat: 'wood' });
   for (const s of [-1, 1]) {
-    b.box(L, 0.12, 0.42, color, { y: 0.72, z: s * 1.15, snow: 0.8 });
-    for (const e of [-1, 1]) b.rod([e * L * 0.34, 0, s * 1.05], [e * L * 0.34, 1.25, s * 0.25], 0.08, 0x6d4532, { sides: 4, snow: 0 });
+    b.box(L, 0.1, 0.42, top, { y: 0.73, z: s * 1.15, snow: 0.9, mat: 'wood' });
+    for (const e of [-1, 1]) b.rod([e * L * 0.34, 0, s * 1.05], [e * L * 0.34, 1.25, s * 0.25], 0.08, 0x4e3626, { sides: 4, snow: 0, mat: 'wood' });
   }
-  for (const e of [-1, 1]) b.box(0.12, 0.12, 2.5, 0x6d4532, { x: e * L * 0.34, y: 0.62, snow: 0 });
+  for (const e of [-1, 1]) b.box(0.12, 0.12, 2.5, 0x4e3626, { x: e * L * 0.34, y: 0.62, snow: 0, mat: 'wood' });
   b.pop();
 }
 /** Prickly pear strung with lights, about 2.4 tall at s = 1. */
@@ -262,28 +293,35 @@ export function pricklyPear(b: Builder, x: number, z: number, s: number, rng: Rn
   b.push(x, y, z, rng() * 0.8 - 0.4, s);
   const pad = (px: number, py: number, pz: number, r: number, rz: number, depth: number) => {
     b.pushR(px, py, pz, 0, rng.range(-0.5, 0.5), rz);
-    b.sphere(r, depth % 2 ? 0x4f9a68 : 0x3f8a5c, { y: r * 0.95, sz: 0.3, sy: 1.18, snow: 0.55, glow: 0.09 });
-    for (let i = 0; i < 4; i++) { const a = 0.3 + i * 0.85 + rng() * 0.3; b.bulb(Math.cos(a) * r * 0.85, r + Math.sin(a) * r * 0.95, r * 0.3, BULBS[(i + depth) % 5], 0.55); }
+    b.sphere(r, depth % 2 ? 0x4d7354 : 0x41664a, { y: r * 0.95, sz: 0.26, sy: 1.18, snow: 0.8, smooth: true, detail: 0, mat: 'plaster' });
+    for (let i = 0; i < 4; i++) { const a = 0.3 + i * 0.85 + rng() * 0.3; b.bulb(Math.cos(a) * r * 0.85, r + Math.sin(a) * r * 0.95, r * 0.3, WARM_BULBS[(i + depth) % 3], 0.42, 0.4); }
     if (depth < 2) { const n = depth ? 1 + Math.floor(rng() * 1.7) : 3; for (let i = 0; i < n; i++) { const a = n === 1 ? rng.range(-0.5, 0.5) : -0.85 + (i / (n - 1)) * 1.7; pad(Math.sin(a) * r * 0.85, r * (1.05 + Math.cos(a) * 0.9), 0, r * rng.range(0.66, 0.8), -a * 0.8, depth + 1); } }
-    else for (const a of [-0.5, 0, 0.5]) b.sphere(r * 0.2, 0xe0467a, { x: Math.sin(a) * r, y: r * (1 + Math.cos(a) * 1.12), detail: 0, snow: 0, glow: 0.25 });
+    else for (const a of [-0.5, 0, 0.5]) b.sphere(r * 0.17, 0x8a2f42, { x: Math.sin(a) * r, y: r * (1 + Math.cos(a) * 1.12), detail: 0, snow: 0.4, sy: 1.3 });
     b.pop();
   };
   pad(0, 0, 0, 0.62, 0, 0); b.pop();
 }
+const COATS = [0x59606c, 0x93383a, 0x46597c, 0xa88a62, 0x436654, 0x74594c, 0x858d98, 0xac4a38, 0x426c6c] as const;
+const HAIR = [0x1e1712, 0x3a2618, 0x5e3f22, 0x7d756c] as const;
+const HEAD = new THREE.SphereGeometry(0.2, 8, 6);
 /** Townsperson in winter clothes, ~2 tall, facing +z. */
 export function folk(b: Builder, x: number, z: number, ry: number, rng: Rng, o: { y?: number; hat?: 'santa' | 'cowboy' | 'beanie'; sit?: boolean; s?: number } = {}) {
-  const coat = rng.pick([C.red, C.teal, 0x5b7fc4, C.gold, C.burntOrange, 0x8a5aa8, C.pine]), scarf = rng.pick([C.cream, C.gold, C.red, C.mint]), skinC = rng.pick([0xf0c49c, 0xc98d62, 0x8a5a3c, 0xe5ad82]);
-  const hat = o.hat ?? rng.pick(['santa', 'beanie', 'cowboy', 'beanie'] as const);
-  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * rng.range(0.94, 1.08));
-  if (o.sit) b.box(0.44, 0.22, 0.7, 0x2f3566, { y: 0.02, z: 0.3, snow: 0, glow: 0.13 }).box(0.42, 0.7, 0.2, 0x2f3566, { y: -0.6, z: 0.56, snow: 0, glow: 0.13 });
-  else for (const k of [-0.13, 0.13]) b.box(0.2, 0.62, 0.24, 0x2f3566, { x: k, snow: 0, glow: 0.13 });
+  const coat = rng.pick(COATS), scarf = rng.pick([0x9c9484, C.berry, 0x8a6a34, 0x3f5a50, C.red]), skinC = rng.pick([0xdcae8a, 0xb07c56, 0x7c5238, 0xcb9a76]);
+  const hat = o.hat ?? rng.pick(['santa', 'beanie', 'cowboy', 'beanie'] as const), hair = rng.pick(HAIR), long = !o.sit && rng() < 0.5, wool: P = { snow: 0, smooth: true, mat: 'cloth' }, jeans = rng() < 0.6 ? 0x384660 : 0x4a4036;
+  b.push(x, o.y ?? 0, z, ry, (o.s ?? 1) * rng.range(0.92, 1.07));
+  if (o.sit) b.box(0.36, 0.18, 0.62, jeans, { ...wool, y: 0.04, z: 0.28 }).box(0.34, 0.66, 0.17, jeans, { ...wool, y: -0.58, z: 0.54 });
+  else for (const k of [-1, 1]) b.rod([k * 0.12, 0.06, 0], [k * 0.1, 0.78, 0], 0.075, jeans, { ...wool, mat: 'plain', r2: 0.1, sides: 6 }).box(0.13, 0.12, 0.28, 0x1c1613, { x: k * 0.13, z: 0.05, snow: 0, mat: 'plain' });
   b.push(0, o.sit ? -0.5 : 0, 0);
-  b.cyl(0.24, 0.38, 0.88, 7, coat, { y: 0.55, sz: 0.8, snow: 0, glow: 0.13 }).cyl(0.26, 0.26, 0.16, 6, scarf, { y: 1.36, snow: 0, glow: 0.13 });
-  for (const k of [-1, 1]) b.rod([k * 0.24, 1.32, 0], [k * 0.38, 0.8, 0.18], 0.1, coat, { sides: 5, snow: 0, glow: 0.13 });
-  b.sphere(0.25, skinC, { y: 1.68, detail: 0, s: 1.08, snow: 0, glow: 0.13 });
-  if (hat === 'santa') b.cone(0.27, 0.5, 6, C.red, { y: 1.78, rz: 0.2, snow: 0, glow: 0.13 }).cyl(0.28, 0.28, 0.13, 7, C.cream, { y: 1.74, snow: 0, glow: 0.13 }).sphere(0.1, C.cream, { x: -0.12, y: 2.28, detail: 0, snow: 0, glow: 0.13 });
-  else if (hat === 'cowboy') b.cyl(0.52, 0.46, 0.08, 8, 0xa8703f, { y: 1.8, sz: 1.1, snow: 0, glow: 0.13 }).cyl(0.17, 0.25, 0.3, 6, 0xa8703f, { y: 1.86, snow: 0, glow: 0.13 });
-  else b.cyl(0.14, 0.28, 0.24, 6, scarf, { y: 1.74, snow: 0, glow: 0.13 }).sphere(0.09, C.cream, { y: 2, detail: 0, snow: 0, glow: 0.13 });
+  // coat: flared hem, waist, shoulders, collar
+  skin(b, [{ y: long ? 0.42 : 0.64, a: long ? 0.31 : 0.27, b: long ? 0.25 : 0.21 }, { y: 0.96, a: 0.235, b: 0.18 }, { y: 1.24, a: 0.285, b: 0.18 }, { y: 1.4, a: 0.22, b: 0.15 }, { y: 1.5, a: 0.1, b: 0.1 }], 9, coat, { ...wool, mat: 'plain' });
+  const lift = rng() < 0.18 ? 0.55 : 0; // now and then somebody points at the sky
+  const sleeve: P & { r2: number; sides: number } = { snow: 0, smooth: true, mat: 'plain', r2: 0.062, sides: 7 };
+  b.rod([-0.19, 1.35, 0], [-0.33, 0.86, 0.1], 0.082, coat, sleeve).rod([0.19, 1.35, 0], [0.33 + lift * 0.3, 0.86 + lift * 1.7, 0.1 + lift * 0.3], 0.082, coat, sleeve);
+  b.cyl(0.13, 0.17, 0.14, 8, scarf, { ...wool, y: 1.41 }).box(0.1, 0.36, 0.04, scarf, { snow: 0, mat: 'cloth', x: 0.07, y: 1.1, z: 0.17, rx: -0.08 });
+  b.mesh(HEAD, (_x, y, hz) => (hz < 0.02 && y > -0.12 ? hair : skinC), { y: 1.68, sy: 1.16, sx: 0.92, snow: 0, smooth: true, mat: 'plain' });
+  if (hat === 'santa') b.cone(0.2, 0.42, 7, C.red, { ...wool, y: 1.77, z: -0.03, rz: 0.22, rx: -0.16 }).cyl(0.21, 0.215, 0.09, 8, 0xc9c4b8, { snow: 0, y: 1.74, mat: 'fur' }).sphere(0.055, 0xc9c4b8, { x: -0.09, y: 2.17, z: -0.1, detail: 0, snow: 0, mat: 'fur' });
+  else if (hat === 'cowboy') b.cyl(0.36, 0.33, 0.045, 10, 0x5c4129, { ...wool, y: 1.79, sz: 1.12 }).cyl(0.13, 0.19, 0.2, 8, 0x5c4129, { ...wool, y: 1.82, sz: 1.1 });
+  else b.cyl(0.1, 0.205, 0.2, 8, scarf, { ...wool, y: 1.77 }).cyl(0.21, 0.21, 0.08, 8, blend(scarf, 0x000000, 0.25), { ...wool, y: 1.73 });
   b.pop().pop();
 }
 
@@ -292,39 +330,46 @@ export type WindowScene = 'guitars' | 'boots' | 'bar' | 'tree' | 'hats' | 'recor
 export function shopWindow(b: Builder, scene: WindowScene, w: number, h: number, p: P = {}) {
   const wide = w / h > 1.5;
   b.sign(`shopwin-${scene}-${wide ? 'w' : 'n'}`, w, h, (g, W, H) => {
-    const bg = g.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#ffc36a'); bg.addColorStop(0.55, '#ff9f45'); bg.addColorStop(1, '#b5523a');
+    const u = H, n = wide ? 4 : 2, cx = (i: number) => ((i + 0.5) / n) * W, dark = '#1d120d';
+    const goods = ['#6e2622', '#3c4a44', '#9a8a6c', '#4b2f1e', '#7b5a2c', '#2d3b4e'];
+    // panelled room, darkest at the edges and the floor, warm where the pendants hang
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#8a5526'); bg.addColorStop(0.45, '#a3672f'); bg.addColorStop(0.8, '#5c3520'); bg.addColorStop(1, '#2a1811');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
-    const u = H, dark = '#5a2740', n = wide ? 4 : 2, cx = (i: number) => ((i + 0.5) / n) * W;
-    g.fillStyle = 'rgba(255,236,180,.55)'; for (let i = 0; i < n; i++) { g.beginPath(); g.ellipse(cx(i), 0, u * 0.24, u * 0.4, 0, 0, 7); g.fill(); }
+    g.fillStyle = 'rgba(30,14,6,.16)'; for (let x = 0; x < W; x += u * 0.13) g.fillRect(x, 0, u * 0.012, H);
+    const glowAt = (x: number, y: number, r: number, k: number) => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(255,226,168,${k})`); q.addColorStop(0.35, `rgba(255,184,96,${k * 0.42})`); q.addColorStop(1, 'rgba(255,150,60,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2); };
+    const shelf = (y: number) => { g.fillStyle = dark; g.fillRect(0, y, W, u * 0.03); g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, y + u * 0.03, W, u * 0.05); };
     if (scene === 'boots' || scene === 'hats' || scene === 'records') {
-      for (const sy of [0.46, 0.84]) {
-        g.fillStyle = dark; g.fillRect(0, u * sy, W, u * 0.045);
-        for (let i = 0; i < n * 2; i++) {
-          const x = ((i + 0.5) / (n * 2)) * W, col = ['#d8323c', '#2f9c95', '#fff1d6', '#8a3a2c'][(i + (sy > 0.5 ? 1 : 0)) % 4];
-          g.fillStyle = col;
-          if (scene === 'boots') { traceOutline(g, 'boot', x - u * 0.03, u * sy, u * 0.27); g.fill(); }
-          else if (scene === 'hats') { g.beginPath(); g.ellipse(x, u * (sy - 0.05), u * 0.12, u * 0.04, 0, 0, 7); g.fill(); g.beginPath(); g.roundRect(x - u * 0.06, u * (sy - 0.17), u * 0.12, u * 0.12, u * 0.03); g.fill(); }
-          else { g.fillRect(x - u * 0.1, u * (sy - 0.21), u * 0.2, u * 0.2); g.fillStyle = dark; g.beginPath(); g.arc(x, u * (sy - 0.11), u * 0.065, 0, 7); g.fill(); }
+      for (const sy of [0.5, 0.86]) {
+        for (let i = 0; i < n * 2 + 1; i++) {
+          const x = ((i + 0.5) / (n * 2 + 1)) * W, k = i + (sy > 0.6 ? 2 : 0);
+          g.fillStyle = goods[k % goods.length];
+          if (scene === 'boots') { for (const dx of [0.045, -0.02]) { traceOutline(g, 'boot', x - u * dx, u * sy, u * 0.24, k % 3 ? 1 : -1); g.fill(); g.fillStyle = 'rgba(0,0,0,.35)'; } }
+          else if (scene === 'hats') { g.beginPath(); g.ellipse(x, u * (sy - 0.035), u * 0.105, u * 0.026, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(x - u * 0.06, u * (sy - 0.04)); g.lineTo(x - u * 0.045, u * (sy - 0.14)); g.quadraticCurveTo(x, u * (sy - 0.11), x + u * 0.045, u * (sy - 0.14)); g.lineTo(x + u * 0.06, u * (sy - 0.04)); g.fill(); }
+          else { g.fillRect(x - u * 0.09, u * (sy - 0.19), u * 0.18, u * 0.18); g.fillStyle = 'rgba(255,220,170,.25)'; g.fillRect(x - u * 0.06, u * (sy - 0.15), u * 0.12, u * 0.03); }
         }
+        shelf(u * sy);
       }
     } else if (scene === 'guitars') {
-      for (let i = 0; i < n * 2; i++) { g.fillStyle = ['#d8323c', '#f6c453', '#2f9c95', '#6b2f34'][i % 4]; traceOutline(g, 'guitar', ((i + 0.5) / (n * 2)) * W, u * 0.86, u * 0.68); g.fill(); g.fillStyle = dark; g.beginPath(); g.arc(((i + 0.5) / (n * 2)) * W, u * 0.63, u * 0.035, 0, 7); g.fill(); }
+      const m = n * 2;
+      for (let i = 0; i < m; i++) { const x = ((i + 0.5) / m) * W; g.fillStyle = 'rgba(0,0,0,.3)'; traceOutline(g, 'guitar', x + u * 0.02, u * 0.85, u * 0.62); g.fill(); g.fillStyle = ['#7c2320', '#a8742f', '#3a2416', '#8f5a2a'][i % 4]; traceOutline(g, 'guitar', x, u * 0.83, u * 0.62); g.fill(); g.fillStyle = dark; g.beginPath(); g.arc(x, u * 0.63, u * 0.03, 0, 7); g.fill(); g.fillRect(x - u * 0.012, u * 0.24, u * 0.024, u * 0.36); }
     } else if (scene === 'tree') {
-      g.fillStyle = '#1f6b4a'; for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(W / 2, u * (0.14 + i * 0.16)); g.lineTo(W / 2 - u * (0.16 + i * 0.08), u * (0.46 + i * 0.2)); g.lineTo(W / 2 + u * (0.16 + i * 0.08), u * (0.46 + i * 0.2)); g.fill(); }
-      for (let i = 0; i < 12; i++) { g.fillStyle = css(BULBS[i % 5]); g.beginPath(); g.arc(W / 2 + Math.sin(i * 2.4) * u * (0.05 + i * 0.018), u * (0.3 + i * 0.045), u * 0.025, 0, 7); g.fill(); }
-      g.fillStyle = '#fff1d6'; g.beginPath(); g.arc(W / 2, u * 0.13, u * 0.045, 0, 7); g.fill();
-      for (let i = 0; i < n + 1; i++) { g.fillStyle = ['#d8323c', '#3f8bff', '#f6c453'][i % 3]; g.fillRect((i / (n + 1)) * W + u * 0.05, u * 0.86, u * 0.17, u * 0.14); }
+      // a proper little fir with toys round its foot
+      for (let i = 0; i < 9; i++) { const y = u * (0.16 + i * 0.075), r = u * (0.03 + i * 0.03); g.fillStyle = i % 2 ? '#17392a' : '#1f4a34'; g.beginPath(); g.moveTo(W / 2, y - u * 0.1); g.lineTo(W / 2 - r, y + u * 0.07); g.quadraticCurveTo(W / 2, y + u * 0.03, W / 2 + r, y + u * 0.07); g.fill(); }
+      for (let i = 0; i < 26; i++) { const t = (i * 0.618) % 1, r = u * 0.26 * t; glowAt(W / 2 + Math.sin(i * 2.4) * r, u * (0.14 + t * 0.7), u * 0.035, 0.95); }
+      for (let i = 0; i < n + 1; i++) { g.fillStyle = goods[i % 6]; const s = u * (0.11 + 0.05 * (i % 2)); g.fillRect(((i + 0.3) / (n + 1)) * W, u * 0.93 - s, s, s); }
     } else {
-      // bar / diner: shelves of bottles, counter, patrons
-      g.fillStyle = dark; g.fillRect(0, u * 0.36, W, u * 0.03);
-      for (let i = 0; i < n * 5; i++) { g.fillStyle = ['#2f9c95', '#d8323c', '#fff1d6', '#8a3a2c'][(i * 3) % 4]; g.fillRect(((i + 0.3) / (n * 5)) * W, u * (0.2 + (i % 3) * 0.03), u * 0.045, u * (0.16 - (i % 3) * 0.03)); }
-      g.fillStyle = scene === 'diner' ? '#2f9c95' : '#7a3340'; g.fillRect(0, u * 0.74, W, u * 0.26); g.fillStyle = '#ffe2a6'; g.fillRect(0, u * 0.71, W, u * 0.035);
-      for (let i = 0; i < n; i++) { const x = cx(i) + (i % 2) * u * 0.05; g.fillStyle = dark; g.beginPath(); g.arc(x, u * 0.53, u * 0.075, 0, 7); g.fill(); g.beginPath(); g.roundRect(x - u * 0.12, u * 0.6, u * 0.24, u * 0.3, u * 0.08); g.fill(); g.fillStyle = '#d8323c'; g.beginPath(); g.moveTo(x - u * 0.08, u * 0.49); g.lineTo(x + u * 0.08, u * 0.49); g.lineTo(x + u * 0.09, u * 0.36); g.fill(); }
+      // bar / diner: back bar with bottles against a lit mirror, counter, people seen from behind
+      glowAt(W / 2, u * 0.26, W * 0.5, 0.5); shelf(u * 0.38);
+      for (let i = 0; i < n * 8; i++) { const x = ((i + 0.3) / (n * 8)) * W, bh = u * (0.1 + 0.05 * ((i * 0.37) % 1)); g.fillStyle = ['#2e4a38', '#5b2a1a', '#c08a42', '#3a2a22', '#7f6a44'][(i * 3) % 5]; g.fillRect(x, u * 0.38 - bh, u * 0.032, bh); g.fillRect(x + u * 0.011, u * 0.38 - bh - u * 0.035, u * 0.01, u * 0.04); }
+      g.fillStyle = scene === 'diner' ? '#2c4644' : '#3d2116'; g.fillRect(0, u * 0.74, W, u * 0.26); g.fillStyle = '#b07c42'; g.fillRect(0, u * 0.72, W, u * 0.02);
+      for (let i = 0; i < n + 1; i++) { const x = ((i + 0.35 + 0.25 * ((i * 0.7) % 1)) / (n + 1)) * W, k = 0.9 + ((i * 0.43) % 1) * 0.2; g.fillStyle = ['#1c1411', '#2a1c1c', '#1a2020'][i % 3]; g.beginPath(); g.ellipse(x, u * 0.56, u * 0.045 * k, u * 0.058 * k, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(x - u * 0.1 * k, u); g.quadraticCurveTo(x - u * 0.115 * k, u * 0.65, x, u * 0.625); g.quadraticCurveTo(x + u * 0.115 * k, u * 0.65, x + u * 0.1 * k, u); g.fill(); if (i === 1) { g.fillStyle = '#7a1f22'; g.beginPath(); g.moveTo(x - u * 0.05, u * 0.525); g.lineTo(x + u * 0.05, u * 0.525); g.lineTo(x + u * 0.065, u * 0.44); g.fill(); } }
     }
-    g.strokeStyle = '#3a2350'; g.lineWidth = u * 0.045; for (let i = 1; i < n; i++) { g.beginPath(); g.moveTo((i / n) * W, 0); g.lineTo((i / n) * W, H); g.stroke(); }
-    g.lineWidth = u * 0.07; g.strokeRect(0, 0, W, H);
-  }, { ...p, glow: p.glow ?? 0.42, ppu: 40 });
+    for (let i = 0; i < n; i++) { g.fillStyle = '#20130c'; g.fillRect(cx(i) - u * 0.006, 0, u * 0.012, u * 0.13); glowAt(cx(i), u * 0.16, u * 0.34, 0.95); }
+    // frost creeping in from the corners of the cold glass
+    for (const [fx, fy] of [[0, H], [W, H], [0, 0], [W, 0]]) { const q = g.createRadialGradient(fx, fy, 0, fx, fy, u * (fy ? 0.42 : 0.22)); q.addColorStop(0, 'rgba(196,212,232,.5)'); q.addColorStop(1, 'rgba(196,212,232,0)'); g.fillStyle = q; g.fillRect(0, 0, W, H); }
+    g.fillStyle = '#17110e'; for (let i = 1; i < n; i++) g.fillRect((i / n) * W - u * 0.014, 0, u * 0.028, H);
+    g.fillRect(0, u * 0.2, W, u * 0.022); g.strokeStyle = '#17110e'; g.lineWidth = u * 0.07; g.strokeRect(0, 0, W, H);
+  }, { ...p, glow: (p.glow ?? 0.5) * 0.95, ppu: 40 });
 }
 
 /**
@@ -338,7 +383,7 @@ export function wisps(sources: { x: number; y: number; z: number; n?: number; r?
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aW', new THREE.Float32BufferAttribute(inf, 3));
   g.computeBoundingSphere(); g.boundingSphere!.radius += 30;
   const m = new THREE.ShaderMaterial({
-    uniforms: { ...worldUniforms(), uCol: { value: new THREE.Color(o.color ?? 0xcdd3ff) }, uK: { value: new THREE.Vector4(o.rise ?? 4, o.size ?? 1.6, o.speed ?? 0.22, o.alpha ?? 0.3) } },
+    uniforms: { ...worldUniforms(), uCol: { value: new THREE.Color(o.color ?? 0xb9c2d2) }, uK: { value: new THREE.Vector4(o.rise ?? 4, o.size ?? 1.6, o.speed ?? 0.22, o.alpha ?? 0.3) } },
     vertexShader: /* glsl */ `${BEND_PARS}
       uniform float uTime, uPixel; uniform vec4 uK; attribute vec3 aW; varying float vA; varying float vFogD;
       void main(){

@@ -5,74 +5,80 @@ import { makeRng } from '../../core/rng';
 import { Builder, type P } from '../../kit/Builder';
 import { FONT_SIGN, fitText } from '../../kit/signs';
 import { DELIVERIES, SITES } from '../layout';
-import { lamp, wreath } from '../props/street';
+import { lamp, light, wreath } from '../props/street';
 import { xmasTree } from '../props/trees';
 import type { WorldCtx } from '../types';
-import { facade, mix, streetGlow, wash } from './skyline';
+import { curtain, facade, mix } from './skyline';
 
 type V3 = [number, number, number];
-const ICE_WHITE = 0xdcf1ff, SILVER = 0xa9bfe8, STEEL = 0x5d7cc0;
-const FROST_WINDOWS = [0xbfe2ff, 0x9fd0ff, 0xd9ecff, 0x8fc4ff, 0xffd59a] as const;
+const PALE = 0xe2e9ee, INK = 0x15191f, SILVER = 0xa0abb8, STEEL = 0x5c6978, DARK = 0x3a4857, GLASS = 0x5682ae, GRANITE = 0x85878a;
 const OWL_Y = 34.4;
+const IRON: P = { mat: 'plain', snow: 0 };
 
 /** Square floor plan with chamfered corners, counter-clockwise from above. */
 const octagon = (r: number, c: number): [number, number][] =>
   [[-r + c, r], [r - c, r], [r, r - c], [r, -r + c], [r - c, -r], [-r + c, -r], [-r, -r + c], [-r, r - c]];
 
-/** One flat glass pane (convex, counter-clockwise from outside), visible from behind as well. */
-function pane(b: Builder, pts: V3[], color: number, glow: number) {
-  const t: number[] = [];
-  for (let i = 1; i < pts.length - 1; i++) t.push(...pts[0], ...pts[i], ...pts[i + 1], ...pts[0], ...pts[i + 1], ...pts[i]);
+const at = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+/**
+ * One sheet of frosted glass from foot edge a-b up to head edge d-c (d = c makes a point), lit from inside: brightest at
+ * the foot where the fittings are, fading upward. Visible from behind as well.
+ */
+function sheet(b: Builder, a: V3, c0: V3, c: V3, d: V3, base: number, top: number, tone: number, glow: number) {
+  const n = 3, t: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = at(a, d, i / n), q = at(c0, c, i / n), r = at(c0, c, (i + 1) / n), u = at(a, d, (i + 1) / n);
+    t.push(...p, ...q, ...r, ...p, ...r, ...q); if (i < n - 1 || d !== c) t.push(...p, ...r, ...u, ...p, ...u, ...r);
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3));
-  g.computeVertexNormals();
-  b.mesh(g, color, { glow, snow: 0 });
+  g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3)); g.computeVertexNormals();
+  b.mesh(g, (_x, y) => { const k = Math.max(0, 1 - (y - base) / (top - base)); return mix(mix(0x16263a, tone, 0.2), tone, 0.06 + 0.94 * k ** 1.7); }, { glow, snow: 0, mat: 'plain' });
   g.dispose();
 }
 
 interface Petal { base: number; hw: number; z: number; shoulder: number; shw: number; sz: number; apex: number; az: number; fold: number }
-/** A folded gable of glass leaning in toward the spire: the piece the whole crown is made of. */
-function petal(b: Builder, ry: number, o: Petal, lit: number, shade: number, glow: number) {
+/** A folded gable of glass leaning in toward the spire: the piece the whole crown is made of. Steel glazing bars on the seen ones. */
+function petal(b: Builder, ry: number, o: Petal, tone: number, glow: number, seen: boolean) {
   const L: V3 = [-o.hw, o.base, o.z], R: V3 = [o.hw, o.base, o.z], F: V3 = [0, o.base, o.z + o.fold];
   const l: V3 = [-o.shw, o.shoulder, o.sz], r: V3 = [o.shw, o.shoulder, o.sz], f: V3 = [0, o.shoulder, o.sz + o.fold], a: V3 = [0, o.apex, o.az];
   b.at(0, 0, 0, ry, () => {
-    pane(b, [L, F, f, l], shade, glow * 0.8);
-    pane(b, [F, R, r, f], lit, glow);
-    pane(b, [l, f, a], mix(shade, ICE_WHITE, 0.12), glow);
-    pane(b, [f, r, a], mix(lit, ICE_WHITE, 0.3), glow * 1.2);
-    const edge: P & { sides: number } = { glow: 0.42, sides: 4 };
-    for (const [p, q] of [[L, l], [l, a], [R, r], [r, a], [f, a]] as [V3, V3][]) b.rod(p, q, 0.1, 0xcfeaff, edge);
+    sheet(b, L, F, f, l, o.base, o.apex, mix(tone, 0x5c7d9c, 0.4), glow); sheet(b, F, R, r, f, o.base, o.apex, tone, glow);
+    sheet(b, l, f, a, a, o.base, o.apex, mix(tone, 0x5c7d9c, 0.4), glow); sheet(b, f, r, a, a, o.base, o.apex, tone, glow);
+    for (const [p, q] of [[L, l], [l, a], [R, r], [r, a], [F, f], [f, a]] as [V3, V3][]) b.rod(p, q, 0.075, SILVER, { ...IRON, sides: 3 });
+    if (!seen) return;
+    const bar: P & { sides: number } = { ...IRON, sides: 3 };
+    for (let i = 1; i <= 2; i++) { const t = i / 2; b.rod(at(L, l, t), at(F, f, t), 0.035, STEEL, bar).rod(at(F, f, t), at(R, r, t), 0.035, STEEL, bar); }
+    for (let i = 1; i <= 2; i++) { const t = i / 3; b.rod(at(l, a, t), at(f, a, t), 0.035, STEEL, bar).rod(at(f, a, t), at(r, a, t), 0.035, STEEL, bar); }
+    b.rod(at(L, F, 0.5), at(l, f, 0.5), 0.03, STEEL, bar).rod(at(F, R, 0.5), at(f, r, 0.5), 0.03, STEEL, bar);
   });
 }
 
-/** Snowflake of light in the local x/y plane, centred on the origin. */
-export function snowflake(b: Builder, r: number, color: number = C.ice, tube = 0.1) {
+/** Snowflake of small warm-white lamps on a steel frame, in the local x/y plane, centred on the origin. */
+export function snowflake(b: Builder, r: number, color: number = PALE, tube = 0.1) {
   for (let i = 0; i < 6; i++) {
-    b.pushR(0, 0, 0, 0, 0, (i * Math.PI) / 3).rod([0, 0, 0], [0, r, 0], tube, color, { glow: 0.48, sides: 4 });
-    for (const [at, len] of [[0.42, 0.26], [0.68, 0.24]]) for (const s of [-1, 1]) {
-      b.rod([0, r * at, 0], [s * r * len, r * (at + len * 0.8), 0], tube * 0.85, color, { glow: 0.42, sides: 4 });
-    }
-    b.bulb(0, r, 0.1, C.ice, r * 0.2, 0.5, i / 6).pop();
+    b.pushR(0, 0, 0, 0, 0, (i * Math.PI) / 3).rod([0, 0, 0], [0, r, 0], tube, color, { glow: 0.36, sides: 3, mat: 'plain' });
+    for (const [t, len] of [[0.42, 0.26], [0.68, 0.24]]) for (const s of [-1, 1]) b.rod([0, r * t, 0], [s * r * len, r * (t + len * 0.8), 0], tube * 0.8, color, { glow: 0.33, sides: 3, mat: 'plain' });
+    b.bulb(0, r, 0.1, C.candle, r * 0.13, 0.3, i / 6).pop();
   }
-  b.sphere(r * 0.13, ICE_WHITE, { glow: 0.5, detail: 0 });
 }
 
-/** Icicle lights hanging off a ledge that runs along local x. */
+/** Real icicles off a ledge that runs along local x: a few clusters, not a fringe. */
 function icicles(b: Builder, w: number, y: number, z: number, seed: number) {
   const rng = makeRng(seed);
-  for (let x = -w / 2 + 0.3; x < w / 2; x += 0.62) {
-    const len = rng.range(0.45, 1.5);
-    b.cyl(0.13, 0, len, 4, mix(C.ice, ICE_WHITE, rng()), { x, y: y - len, z, glow: 0.42 });
-    if (rng.chance(0.3)) b.bulb(x, y - len, z, ICE_WHITE, 0.45, 0.9, rng());
+  for (let x = -w / 2 + 0.3; x < w / 2; x += 0.42) {
+    if (rng.chance(0.68)) continue;
+    const len = rng.range(0.2, 0.55) * (rng.chance(0.2) ? 2 : 1);
+    b.cyl(0.06, 0, len, 3, 0x9fb2c6, { x, y: y - len, z, snow: 0, mat: 'gloss' });
   }
 }
 
-/** Both round amber owl eyes, centred between them. */
+/** Two lamps like clock dials, centred between them: opal glass, twelve ticks, a dark boss. From the street it is an owl. */
 function owlEyes(b: Builder) {
   for (const s of [-1, 1]) {
-    b.cyl(1.02, 1.02, 0.16, 12, C.amber, { x: s * 1.16, z: 0, rx: Math.PI / 2, glow: 0.55 });
-    b.cyl(0.48, 0.48, 0.12, 10, C.ink, { x: s * 1.16, z: 0.14, rx: Math.PI / 2, snow: 0 });
-    b.sphere(0.15, C.cream, { x: s * 1.16 + 0.17, y: 0.2, z: 0.26, detail: 0, glow: 0.8 });
+    b.push(s * 1.16, 0, 0);
+    b.cyl(0.94, 0.94, 0.12, 24, 0xe9b866, { rx: Math.PI / 2, glow: 0.36, snow: 0, mat: 'plain' });
+    for (let i = 0; i < 12; i++) { const a = (i * Math.PI) / 6; b.box(i % 3 ? 0.05 : 0.09, i % 3 ? 0.14 : 0.24, 0.03, INK, { x: Math.sin(a) * 0.76, y: Math.cos(a) * 0.76, z: 0.13, rz: -a, ...IRON }); }
+    b.cyl(0.36, 0.42, 0.12, 16, INK, { z: 0.1, rx: Math.PI / 2, ...IRON }).cyl(0.1, 0.1, 0.03, 8, 0xd8c8a8, { x: 0.12, y: 0.12, z: 0.22, rx: Math.PI / 2, snow: 0, mat: 'gloss' }).pop();
   }
 }
 
@@ -83,88 +89,91 @@ export default function frost(ctx: WorldCtx) {
 
   /* granite podium with a glowing lobby */
   b.box(25.5, 0.5, 25.5, C.sidewalk);
-  b.box(23, 5, 23, 0x8f9ccb, { y: 0.5 }).box(24, 0.7, 24, SILVER, { y: 5.4 });
+  b.box(23, 5, 23, GRANITE, { y: 0.5, mat: 'stone', snow: 0 }).box(24, 0.5, 24, 0x9a9b9c, { y: 5.5, mat: 'stone' });
   for (const ry of [0, Math.PI / 2]) b.at(0, 0, 0, ry, () => {
-    b.box(9, 4, 0.2, 0xffc97c, { y: 0.6, z: 11.5, glow: 0.36 });
-    for (let i = -3; i <= 3; i++) b.box(0.22, 4.1, 0.3, 0x39477f, { x: i * 1.5, y: 0.5, z: 11.62, snow: 0 });
-    b.box(9.4, 0.22, 0.34, 0x39477f, { y: 3.1, z: 11.62, snow: 0 });
-    b.box(10.4, 0.35, 2.6, SILVER, { y: 4.55, z: 12.4 });
+    b.box(9.3, 4.1, 0.1, DARK, { y: 0.5, z: 11.5, ...IRON });
+    for (let i = 0; i < 6; i++) b.pane(1.36, 2.45, 0xffcf98, { x: -3.75 + i * 1.5, y: 0.62, z: 11.58, glow: 0.34 }).pane(1.36, 1.2, 0xffcf98, { x: -3.75 + i * 1.5, y: 3.25, z: 11.58, glow: 0.28 });
+    b.box(10.4, 0.26, 2.6, SILVER, { y: 4.6, z: 12.4, mat: 'metal' });
     for (const x of [-8.4, 8.4]) {
-      b.windows({ x, y: 1.2, z: 11.5, w: 4.4, h: 3.4, cols: 3, rows: 1, rng, lit: 0.9, fillX: 0.7, fillY: 0.9 });
-      wreath(b, x, 4.35, 11.7, 0.55);
+      b.windows({ x, y: 1.2, z: 11.5, w: 4.4, h: 3.1, cols: 3, rows: 1, rng, lit: 0.6, glow: 0.3, fillX: 0.76, fillY: 0.92 });
+      wreath(b, x, 4.7, 11.66, 0.5);
     }
     icicles(b, 24, 5.45, 12.05, 40 + Math.round(ry * 10));
-    b.pool(0, 14.5, 9, C.candle, 0.4);
+    b.pool(0, 13.4, 5, C.candle, 0.24);
   });
 
   /* shaft: chamfered glass, with a taller silver bay on each face */
-  const glass = (h: number) => (_x: number, y: number) => mix(0x3b5aa8, 0x8fb4ee, y / h);
-  b.prism(octagon(9, 2.3), 24.6, glass(24.6), { y: 5.8, snow: 0.9 });
-  b.prism(octagon(9.35, 2.3), 0.5, SILVER, { y: 30.2 });
-  b.prism(octagon(7.7, 3.4), 7, glass(7), { y: 30.4 });
+  b.prism(octagon(9, 2.3), 24.6, DARK, { y: 5.8, snow: 0.9, mat: 'plain' });
+  b.prism(octagon(9.25, 2.3), 0.4, SILVER, { y: 30.25, mat: 'plain' });
+  b.prism(octagon(7.7, 3.4), 7, 0x2a3a4d, { y: 30.4, mat: 'gloss', snow: 0.9 });
   for (const ry of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) b.at(0, 0, 0, ry, () => {
     const seen = ry === 0 || ry === Math.PI / 2;
-    b.box(9.6, 27, 1.4, glass(27), { y: 5.8, z: 9.1 });
-    b.box(10, 0.5, 1.9, SILVER, { y: 32.6, z: 9.05 });
+    b.box(9.6, 27, 1.4, DARK, { y: 5.8, z: 9.1, mat: 'plain' });
+    b.box(9.9, 0.4, 1.8, SILVER, { y: 32.6, z: 9.05, mat: 'plain' });
     if (!seen) return;
-    for (let i = 0; i <= 6; i++) b.box(i % 6 ? 0.16 : 0.36, 26.8, 0.3, i % 6 ? STEEL : SILVER, { x: -4.8 + i * 1.6, y: 5.9, z: 9.88, snow: 0 });
-    for (const x of [-5.75, 5.75]) b.windows({ x, y: 7, z: 9, w: 1.5, h: 22.4, cols: 1, rows: 13, rng, lit: 0.45, colors: FROST_WINDOWS, dark: 0x3c5aa6, glow: 0.36, fillX: 0.8 });
-    for (const y of [11.6, 17.4, 23.2, 29]) b.box(9.7, 0.2, 0.36, SILVER, { y, z: 9.88, snow: 0.5 });
-    icicles(b, 9.4, 32.6, 9.95, 60 + Math.round(ry * 10));
+    for (let i = 0; i <= 6; i++) b.box(i % 6 ? 0.1 : 0.3, 26.8, 0.26, i % 6 ? STEEL : SILVER, { x: -4.8 + i * 1.6, y: 5.9, z: 9.88, ...IRON });
+    for (const x of [-5.75, 5.75]) curtain(b, { rng, x, y: 7, z: 9, w: 1.5, h: 22.4, cols: 1, rows: 13, glass: GLASS });
+    for (const y of [11.6, 17.4, 23.2, 29]) b.box(9.7, 0.14, 0.3, SILVER, { y, z: 9.88, mat: 'plain', snow: 0.9 });
+    icicles(b, 9.4, 32.6, 9.9, 60 + Math.round(ry * 10));
   });
-  facade(b, rng, 9.6, 9.6, 6.1, 26.1, 6, 6, 18, { off: 9.8, colors: FROST_WINDOWS, dark: 0x3c5aa6, glow: 0.38, fillX: 0.76, fillY: 0.6, moods: [0.12, 0.3, 0.55, 0.85] });
+  facade(b, rng, 9.6, 9.6, 6.1, 26.1, 6, 6, 18, { off: 9.8, inset: 0.05, glass: GLASS, fillX: 0.92, fillY: 0.7 });
 
   /* corners: a column of windows, and just under the crown the famous owl */
   for (const ry of [Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4]) b.at(0, 0, 0, ry, () => {
-    b.windows({ y: 7, z: 11.1, w: 2.9, h: 22.4, cols: 2, rows: 13, rng, lit: 0.4, colors: FROST_WINDOWS, dark: 0x3c5aa6, glow: 0.34, fillX: 0.76 });
+    if (ry <= Math.PI / 4) curtain(b, { rng, y: 7, z: 11.1, w: 2.9, h: 22.4, cols: 2, rows: 13, glass: GLASS });
     const o = 8.5;
     b.push(0, OWL_Y, o);
-    for (const s of [-1, 1]) b.torus(1.16, 0.17, SILVER, { x: s * 1.16, z: 0.12, segs: 12, sides: 4, snow: 0.4 });
+    for (const s of [-1, 1]) b.torus(1.06, 0.1, SILVER, { x: s * 1.16, z: 0.08, segs: 18, sides: 4, snow: 0.7, mat: 'metal', smooth: true });
     if (ry !== Math.PI / 4) owlEyes(b);
-    b.cyl(0.42, 0, 1.15, 4, C.gold, { y: -1.75, z: 0.3, rx: 0.12, ry: Math.PI / 4, snow: 0, glow: 0.2 });
+    // a folded steel fin that happens to look like a beak
+    b.cyl(0.36, 0, 1.2, 4, 0x8a7040, { y: -1.7, z: 0.16, rx: 0.12, ry: Math.PI / 4, ...IRON });
     b.pop();
   });
 
   /* the crown: interlocking rings of folded glass, their tips standing free of a lit core */
   b.push(0, 1.6, 0);
-  b.loft([[-6, 33.4, 6], [6, 33.4, 6], [6, 33.4, -6], [-6, 33.4, -6]], [[-0.8, 50, 0.8], [0.8, 50, 0.8], [0.8, 50, -0.8], [-0.8, 50, -0.8]], (_x, y) => mix(0xc4e8ff, 0x7fb8f5, (y - 33) / 12), { glow: 0.42 });
+  b.loft([[-5.6, 33.4, 5.6], [5.6, 33.4, 5.6], [5.6, 33.4, -5.6], [-5.6, 33.4, -5.6]], [[-0.7, 49.5, 0.7], [0.7, 49.5, 0.7], [0.7, 49.5, -0.7], [-0.7, 49.5, -0.7]], (_x, y) => mix(0xe6eef2, 0x35546f, (y - 33) / 16), { glow: 0.3, mat: 'plain' });
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2, c = a + Math.PI / 4;
-    petal(b, a, { base: 32.6, hw: 4.5, z: 7.75, shoulder: 38.6, shw: 4.7, sz: 7.5, apex: 46.4, az: 4.3, fold: 1 }, 0xc0e3ff, 0x6fa8f0, 0.25);
-    petal(b, c, { base: 35.7, hw: 1.5, z: 8, shoulder: 39.4, shw: 2.3, sz: 8.2, apex: 45.6, az: 5.7, fold: 0.7 }, 0xc6e6ff, 0x6da2ea, 0.24);
-    petal(b, c, { base: 40, hw: 2.7, z: 5.5, shoulder: 44, shw: 2.6, sz: 4.9, apex: 50.6, az: 2.5, fold: 0.9 }, 0xc8e8ff, 0x74aef2, 0.28);
-    petal(b, a, { base: 43.4, hw: 2, z: 3.3, shoulder: 47, shw: 1.7, sz: 2.7, apex: 53, az: 0.7, fold: 0.6 }, 0xd0ebff, 0x7db0f0, 0.28);
+    const a = (i * Math.PI) / 2, c = a + Math.PI / 4, sa = i < 2, sc = i !== 2;
+    petal(b, a, { base: 32.6, hw: 4.5, z: 7.75, shoulder: 38.6, shw: 4.7, sz: 7.5, apex: 46.4, az: 4.3, fold: 1 }, 0xb8d2e6, 0.29, sa);
+    petal(b, c, { base: 35.7, hw: 1.5, z: 8, shoulder: 39.4, shw: 2.3, sz: 8.2, apex: 45.6, az: 5.7, fold: 0.7 }, 0xb0cce2, 0.28, sc);
+    petal(b, c, { base: 40, hw: 2.7, z: 5.5, shoulder: 44, shw: 2.6, sz: 4.9, apex: 50.6, az: 2.5, fold: 0.9 }, 0xc4daea, 0.28, sc);
+    petal(b, a, { base: 43.4, hw: 2, z: 3.3, shoulder: 47, shw: 1.7, sz: 2.7, apex: 53, az: 0.7, fold: 0.6 }, 0xd0e2ee, 0.28, sa);
   }
-  b.sphere(0.5, ICE_WHITE, { y: 53.2, detail: 0, glow: 0.8 }).bulb(0, 53.2, 0.4, ICE_WHITE, 3, 0.4);
+  b.bulb(0, 53.2, 0.2, PALE, 1.6, 0.2);
   b.pop();
 
   /* a snowflake of light on each visible face */
-  for (const ry of [0, Math.PI / 2]) b.at(0, 0, 0, ry, () => { b.push(0, 22, 10.35); snowflake(b, 4.1, 0xbfe6ff, 0.15); b.pop(); wash(b, 0, 22, 10.6, 8.5, C.ice, 0.3); });
+  for (const ry of [0, Math.PI / 2]) b.at(0, 0, 0, ry, () => { b.push(0, 22, 10.25); snowflake(b, 3.9, PALE, 0.075); b.pop(); });
   b.sign('frost-name', 7, 1.1, (g, w, h) => {
-    g.fillStyle = '#e4f4ff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#dfe6ea'; g.textAlign = 'center'; g.textBaseline = 'middle';
     fitText(g, 'FROST BANK TOWER', w / 2, h * 0.55, w * 0.96, h * 0.95, FONT_SIGN, '600');
-  }, { y: 6.35, z: 12.02, glow: 0.7, ppu: 60 });
+  }, { y: 6.35, z: 12.02, glow: 0.42, ppu: 60 });
 
   /* plaza: pale paving with an inlaid snowflake exactly where the present lands */
   const pz = drop.z - Z;
-  b.strip([[0, 13], [0, pz + 9]], 26, 0x8f98cc, { y: 0.03, snow: 0.35 });
-  b.cyl(6.6, 6.6, 0.02, 24, 0x5a6fb4, { y: 0.04, z: pz, snow: 0.1 });
+  b.strip([[0, 13], [0, pz + 9]], 26, 0x73767c, { y: 0.03, snow: 0.6, mat: 'stone' });
+  b.cyl(6.6, 6.6, 0.02, 32, 0x4b525c, { y: 0.04, z: pz, snow: 0.12, mat: 'stone' });
   for (let i = 0; i < 6; i++) {
     b.pushR(0, 0.075, pz, -Math.PI / 2, 0, (i * Math.PI) / 3);
-    b.box(0.5, 5.7, 0.02, 0xd4e6ff, { snow: 0 });
-    for (const [y, l] of [[2.2, 1.7], [3.7, 1.5]]) for (const s of [-1, 1]) b.box(0.36, l, 0.02, 0xd4e6ff, { y, rz: -s * 0.9, snow: 0 });
+    b.box(0.5, 5.7, 0.02, 0xa9b3bc, { snow: 0 });
+    for (const [y, l] of [[2.2, 1.7], [3.7, 1.5]]) for (const s of [-1, 1]) b.box(0.36, l, 0.02, 0xa9b3bc, { y, rz: -s * 0.9, snow: 0 });
     b.pop();
   }
-  b.pool(0, pz, 9, C.ice, 0.3);
-  for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; b.bulb(Math.cos(a) * 6.6, 0.25, pz + Math.sin(a) * 6.6, i % 2 ? C.ice : ICE_WHITE, 0.6, 0.6, i / 20); }
+  b.pool(0, pz, 6, C.candle, 0.2);
+  for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; b.bulb(Math.cos(a) * 6.6, 0.25, pz + Math.sin(a) * 6.6, WARM_BULBS[i % 3], 0.4, 0.3, i / 20); }
   for (const s of [-1, 1]) {
-    b.cyl(1.7, 1.4, 0.9, 8, STEEL, { x: s * 9.6, z: pz - 4 });
-    xmasTree(b, s * 9.6, 0.7, pz - 4, 7.5, { bulbs: [C.ice, ICE_WHITE, 0x7fb4ff], size: 0.7 });
+    b.cyl(1.7, 1.4, 0.9, 12, GRANITE, { x: s * 9.6, z: pz - 4 });
+    xmasTree(b, s * 9.6, 0.7, pz - 4, 7.5, { bulbs: WARM_BULBS, size: 0.62 });
     lamp(b, s * 10.6, pz + 5.5, { color: WARM_BULBS[0] });
-    b.box(3, 0.22, 0.9, C.wood, { x: s * 8.2, y: 0.5, z: pz + 7.4 }).box(2.4, 0.5, 0.5, 0x4d5a94, { x: s * 8.2, z: pz + 7.4, snow: 0 });
+    // slatted bench on cast legs
+    for (const v of [-0.32, 0, 0.32]) b.box(3, 0.09, 0.26, C.wood, { x: s * 8.2, y: 0.52, z: pz + 7.4 + v, snow: 0.7 });
+    for (const u of [-1.2, 1.2]) b.box(0.12, 0.52, 0.8, C.ink, { x: s * 8.2 + u, z: pz + 7.4, ...IRON });
   }
+  // uplights behind the shoulder of the tower catch the foot of the crown and the owl
+  for (const [u, v] of [[0, 9.6], [9.6, 0], [7.6, 7.6], [-7.6, 7.6], [7.6, -7.6]]) light(b, u, 33, v, 3.4, C.candle, 0.16);
   b.pop();
-  streetGlow(ctx.add(b));
+  ctx.add(b);
 
   ctx.solid(X, Z, 23, 23, 5.8);
   ctx.solid(X, Z, 20, 20, 33);

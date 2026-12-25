@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Frame } from '../world/types';
 import { Beacons, type Beacon } from './Beacons';
 import { Bursts, type View } from './Bursts';
-import { rand, T, tint, type Tint } from './common';
+import { EMBERS, rand, T, tint, type Tint } from './common';
 import { Dome } from './Dome';
 import { Fireworks } from './Fireworks';
 import { Drops, Gifts } from './Gifts';
@@ -15,12 +15,13 @@ export interface MarkerState { id: string; x: number; y: number; z: number; curr
 
 interface Marker extends MarkerState { shown: number; cur: number; near: number; phase: number; wanted: boolean }
 
-const STARDUST: Style = { shape: Shape.Spark, size: [0.45, 1.25], life: [0.9, 1.9], gravity: -2.2, drag: 1.3, twinkle: 0.95, sway: 0.25 };
-const BIG_GLINT: Style = { shape: Shape.Spark, size: [1.8, 2.7], life: [0.6, 1.2], gravity: -1.6, drag: 1.4, twinkle: 0.6 };
-const LOVE: Style = { shape: Shape.Heart, size: [0.9, 1.5], life: [2.4, 3.2], gravity: 0.6, drag: 0.4, sway: 0.8 };
-const LOVE_STAR: Style = { shape: Shape.Star, size: [0.9, 1.5], life: [2.4, 3.2], gravity: 0.6, drag: 0.4, sway: 0.8, spin: 1 };
-const GOLD_MIX = [T.gold, T.gold, T.amber, T.cream] as const, AURORA_MIX = [T.gold, T.pink, T.ice, T.mint, T.gold] as const;
-const BEAM_GOLD: Tint = [1.0, 0.50, 0.09], BEAM_COOL: Tint = [0.40, 0.56, 1.0], SPECIAL_GOLD = tint(0xffb040, 1);
+const STARDUST: Style = { shape: Shape.Spark, size: [0.35, 0.95], life: [0.9, 1.9], gravity: -2.2, drag: 1.3, twinkle: 0.95, sway: 0.25 };
+const BIG_GLINT: Style = { shape: Shape.Spark, size: [1.1, 1.7], life: [0.6, 1.2], gravity: -1.6, drag: 1.4, twinkle: 0.6 };
+/** Hearth sparks drifting up Cotton Street's light, and now and then a heart among them. */
+const RISE: Style = { shape: Shape.Glow, size: [0.40, 0.8], life: [2.6, 3.8], gravity: 0.6, drag: 0.4, sway: 1.0, twinkle: 0.6, grow: 0.4 };
+const LOVE: Style = { shape: Shape.Heart, size: [0.7, 1.0], life: [2.4, 3.2], gravity: 0.6, drag: 0.4, sway: 0.8 };
+const GOLD_MIX = EMBERS, AURORA_MIX = [T.gold, T.cream, T.ice, T.amber, T.gold] as const;
+const BEAM_GOLD: Tint = [1.0, 0.56, 0.22], BEAM_COOL: Tint = [0.46, 0.58, 0.80], SPECIAL_GOLD = tint(0xffb84e, 1.1);
 const UP = new THREE.Vector3(0, 1, 0);
 const ICON_H = 7;
 
@@ -50,6 +51,7 @@ export class Fx {
   private markers: Marker[] = []; private inRange: string | null = null;
   private aurora = 0; private lastTail = new THREE.Vector3(); private lastTrail = -10; private owed = 0; private loveIn = 0;
   private beacon: Beacon = { x: 0, y: 0, z: 0, r: 5, tint: BEAM_GOLD, beam: 60, beamGain: 1, beamWidth: 2, ground: 0, phase: 0, near: 0, special: 0, alpha: 1, icon: ICON_H };
+  private mixed: [number, number, number] = [0, 0, 0];
   private p = new THREE.Vector3(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private c = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
@@ -132,23 +134,25 @@ export class Fx {
       k.near += ((k.wanted && this.inRange === k.id ? 1 : 0) - k.near) * quick;
       const hot = Math.max(k.cur, k.near), over = 1 - 0.6 * Math.max(0, 1 - Math.hypot(f.sleigh.x - k.x, f.sleigh.z - k.z) / 30); // step back when Santa is in the beam
       b.x = k.x; b.y = k.y; b.z = k.z; b.r = (4.2 + 0.8 * hot) * (1.35 - 0.35 * k.shown);
-      b.tint = k.special ? SPECIAL_GOLD : hot > 0.5 ? BEAM_GOLD : BEAM_COOL;
-      b.beam = 52 + 26 * k.cur; b.beamGain = (k.special ? 0.62 : 0.26 + 0.40 * k.cur) * over; b.beamWidth = (1.5 + 1.1 * k.cur + (k.special ? 0.7 : 0)) * k.shown;
+      { const w = Math.min(1, hot * 1.4), m = this.mixed; for (let j = 0; j < 3; j++) m[j] = BEAM_COOL[j] + (BEAM_GOLD[j] - BEAM_COOL[j]) * w; }
+      b.tint = k.special ? SPECIAL_GOLD : this.mixed;
+      b.beam = 52 + 26 * k.cur; b.beamGain = (k.special ? 0.44 : 0.17 + 0.33 * k.cur) * over; b.beamWidth = (1.5 + 1.1 * k.cur + (k.special ? 0.7 : 0)) * k.shown;
       b.phase = k.cur; b.near = k.near; b.special = k.special ? 1 : 0; b.alpha = k.shown;
       const y = ICON_H + Math.sin(t * 1.9 + k.phase * 6) * 0.55; b.icon = y;
       this.beacons.put(b);
-      const size = (2.1 + 0.8 * hot + (k.special ? 0.5 : 0)) * k.shown, g = 0.55 + 0.6 * hot;
-      this.p.set(k.x, k.y + y, k.z); this.q.setFromAxisAngle(UP, t * 0.9 + k.phase * 9); this.s.setScalar(size);
-      this.gifts.put(k.special, this.p, this.q, this.s, k.special ? this.c.setRGB(1.1, 1.1, 1.1) : this.c.setRGB(g, g * 0.98, g + (1 - hot) * 0.25));
+      { const e = 0.60 + 0.45 * hot; this.gifts.ring(k.special, k.x, k.y + 0.06, k.z, b.r * (1 + 0.16 * k.near) * k.shown + 0.001, this.c.setRGB(e, e, e + (1 - hot) * 0.12)); }
+      const size = (2.1 + 0.8 * hot + (k.special ? 0.5 : 0)) * k.shown, g = 0.88 + 0.22 * hot;
+      this.p.set(k.x, k.y + y, k.z); this.q.setFromAxisAngle(UP, t * 0.6 + k.phase * 9); this.s.setScalar(size);
+      this.gifts.put(k.special, this.p, this.q, this.s, k.special ? this.c.setRGB(1.1, 1.1, 1.1) : this.c.setRGB(g, g * 0.98, g + (1 - hot) * 0.12));
       if (k.special && k.wanted) { love = true; this.lure(k, dt); }
     }
     if (!love) this.loveIn = 0;
   }
-  /** Hearts and stars floating up Cotton Street's beam while it waits. */
+  /** Sparks floating up Cotton Street's beam while it waits. */
   private lure(k: Marker, dt: number) {
     if ((this.loveIn -= dt) > 0) return;
-    this.loveIn = 0.38;
-    const a = Math.random() * 6.283, r = rand(1.5, 4), heart = Math.random() < 0.6;
-    this.pool.emit(heart ? LOVE : LOVE_STAR, k.x + Math.cos(a) * r, k.y + 0.5, k.z + Math.sin(a) * r, 0, rand(5, 8), 0, heart ? T.red : Math.random() < 0.5 ? T.gold : T.green);
+    this.loveIn = 0.16;
+    const a = Math.random() * 6.283, r = rand(1.5, 4), heart = Math.random() < 0.10;
+    this.pool.emit(heart ? LOVE : RISE, k.x + Math.cos(a) * r, k.y + 0.5, k.z + Math.sin(a) * r, 0, rand(5, 8), 0, heart || Math.random() < 0.25 ? T.red : Math.random() < 0.6 ? T.gold : T.amber);
   }
 }

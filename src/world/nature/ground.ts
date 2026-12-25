@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Builder } from '../../kit/Builder';
 import { patchMaterial } from '../../kit/shaders';
+import { mirrorPars } from './lake';
 import { C } from '../../core/palette';
 import { clamp, makeRng, smooth } from '../../core/rng';
 import { ROADS, lakeAt, shoreDist, type Road, type V2 } from '../layout';
@@ -40,11 +41,6 @@ const pavedAt = (x: number, z: number) => {
   for (const [a, b, c, d, s] of PAVED) v = Math.max(v, s * smooth(-9, 5, Math.min(x - a, b - x, z - c, d - z)));
   return v;
 };
-/** Where the city's light bounces off the snow: x, z, radius, strength. */
-const WARMTH: [number, number, number, number][] = [
-  [10, 0, 130, 0.75], [88, 0, 70, 0.5], [0, 262, 78, 0.8], [250, 22, 60, 0.6], [252, -160, 56, 0.65], [-300, 236, 60, 0.6], [0, -150, 70, 0.45], [-22, -290, 60, 0.5], [104, 92, 50, 0.4],
-];
-const warmAt = (x: number, z: number) => Math.min(1, WARMTH.reduce((s, [a, b, r, k]) => s + k * Math.exp(-((x - a) ** 2 + (z - b) ** 2) / (r * r)), 0));
 
 /* ------------ distance map ------------ */
 const segDist = (x: number, z: number, pts: V2[]) => {
@@ -112,11 +108,10 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
     sh.uniforms.uMap = { value: map };
     sh.uniforms.uRect = { value: new THREE.Vector4(X0, Z0, 1 / (X1 - X0), 1 / (Z1 - Z0)) };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aGround; varying vec2 vGround;')
+      .replace('#include <common>', '#include <common>\nattribute float aGround; varying float vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = aGround;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', /* glsl */ `#include <common>
-        uniform sampler2D uMap; uniform vec4 uRect; varying vec2 vGround;
+      .replace('void main() {', /* glsl */ `uniform sampler2D uMap; uniform vec4 uRect; varying float vGround;
         float gHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         // value noise with its gradient: (value, d/dx, d/dy)
         vec3 noised(vec2 p){
@@ -124,77 +119,107 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
           float a = gHash(i), b = gHash(i+vec2(1,0)), c = gHash(i+vec2(0,1)), d = gHash(i+vec2(1,1));
           return vec3(a+(b-a)*u.x+(c-a)*u.y+(a-b-c+d)*u.x*u.y, du*(vec2(b-a,c-a)+(a-b-c+d)*u.yx));
         }
-        float wheel(float lat, float c, float w){ float d = abs(abs(lat - c) - 0.95); return smoothstep(w + 0.35, w - 0.1, d); }`)
+        float wheel(float lat, float c, float w){ float d = abs(abs(lat - c) - 0.95); return smoothstep(w + 0.22, w - 0.12, d); }
+        // boot prints: one small oval dent per cell, turned at random
+        float boots(vec2 p, float keep){
+          vec2 i = floor(p), f = fract(p) - 0.5; float h = gHash(i + 3.0), a = h * 6.283; if (gHash(i + 11.0) > keep) return 0.0;
+          f -= (vec2(h, gHash(i + 5.0)) - 0.5) * 0.45; f = vec2(f.x * cos(a) + f.y * sin(a), f.y * cos(a) - f.x * sin(a));
+          return smoothstep(1.0, 0.45, length(f * vec2(6.4, 3.5))); }
+        // lamplight on snow: paler and quicker to fade than the paint-bright colour of the lamp itself
+        vec3 soften(vec3 l){ float q = kitLum(l); return mix(vec3(q) * vec3(1.34, 0.91, 0.56), l, 0.35) * (q / (q + 0.055)) * 0.94; }
+        ${mirrorPars(4)}
+        vec3 gWet = vec3(0.0); float gDent = 0.0;
+        void main() {`)
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         vec2 gp = vWPos.xz;
         vec4 gm = texture2D(uMap, (gp - uRect.xy) * uRect.zw);
         float px = max(length(dFdx(gp)), length(dFdy(gp)));      // world units per pixel: fades fine detail before it shimmers
         float fine = 1.0 - smoothstep(0.18, 0.6, px);
-        float pave = vGround.x;
+        float pave = vGround;
         // wind-combed drifts, long axis running north-east
         mat2 wind = mat2(0.80, 0.60, -0.60, 0.80);
         vec2 wp1 = wind * gp;
         vec3 big = noised(wp1 * vec2(0.022, 0.060));
         vec3 mid = noised(wp1 * vec2(0.085, 0.26) + 17.0 + big.x * 1.5);
-        float grit = kitHash(floor(gp * 2.6));
-        float rough = noised(gp * 0.83 + mid.yz * 0.7).x * 0.6 + noised(wp1 * 2.1 + 9.0).x * 0.4;
-        vec2 slope = wind * vec2(0.0);
-        slope += (big.yz * vec2(0.022, 0.060) * 5.0 + mid.yz * vec2(0.085, 0.26) * 1.0) * wind; // row-vector product = back to world axes
+        vec3 sml = noised(gp * 0.83 + mid.yz * 0.7), tiny = noised(gp * 2.9 + sml.yz * 0.6);
+        float grit = kitHash(floor(gp * 5.0));
+        float rough = sml.x * 0.6 + tiny.x * 0.4;
+        vec2 slope = (big.yz * vec2(0.022, 0.060) * 5.0 + mid.yz * vec2(0.085, 0.26) * 1.0) * wind; // row-vector product = back to world axes
 
         // snow: moonlit crests, blue hollows
         float hgt = big.x * 0.62 + mid.x * 0.38;
-        vec3 snow = mix(vec3(0.50, 0.56, 0.69), vec3(0.83, 0.87, 0.94), smoothstep(0.18, 0.85, hgt));
-        snow *= 0.88 + 0.16 * noised(gp * 0.013 + 4.0).x;
-        snow *= 0.97 + 0.06 * grit * fine;
+        vec3 snow = mix(vec3(0.46, 0.53, 0.66), vec3(0.80, 0.85, 0.92), smoothstep(0.18, 0.85, hgt));
+        snow *= 0.86 + 0.16 * noised(gp * 0.013 + 4.0).x + 0.10 * (tiny.x - 0.5) * fine;
 
         float rd = gm.r + (rough - 0.5) * 0.35 * (1.0 - pave * 0.6);
         float path = gm.b + (rough - 0.5) * 0.7;
+        float land = smoothstep(-0.10, -0.02, vWPos.y), off = smoothstep(-0.05, 0.10, gm.r);
 
-        // swept stone: districts, sidewalks and plazas, with snow left in the joints and corners
+        // swept stone: districts, sidewalks and plazas. Packed snow keeps a ragged edge, never a soft one
         vec2 slab = abs(fract(gp / 2.6) - 0.5) * 2.6;
         float joint = smoothstep(0.10, 0.02, min(1.3 - slab.x, 1.3 - slab.y)) * fine;
-        vec2 sid = floor(gp / 2.6);
-        vec3 stone = mix(vec3(0.205, 0.205, 0.215), vec3(0.285, 0.275, 0.270), kitHash(sid)) * (1.0 - joint * 0.30);
-        float left = smoothstep(0.42, 0.72, mid.x * 0.62 + rough * 0.38 + joint * 0.06);
-        float swept = clamp(1.0 - left * 0.80, 0.0, 1.0);
-        float walk = smoothstep(2.75, 2.45, rd) * mix(0.72, 1.0, pave);
-        float plaza = smoothstep(0.35, -0.25, path) * smoothstep(0.6, 1.4, gm.r);
-        vec3 trail = mix(vec3(0.31, 0.29, 0.28), vec3(0.42, 0.42, 0.44), rough) * (0.93 + 0.14 * grit * fine);
-        vec3 col = mix(snow, mix(snow, stone, swept), max(pave * 0.86, walk));
-        col = mix(col, trail, plaza * (0.80 - left * 0.35) * (1.0 - walk));
+        vec3 stone = mix(vec3(0.155, 0.158, 0.166), vec3(0.205, 0.202, 0.200), kitHash(floor(gp / 2.6))) * (1.0 - joint * 0.45) * (0.86 + 0.28 * tiny.x);
+        float lie = mid.x * 0.50 + big.x * 0.16 + sml.x * 0.24 + tiny.x * 0.10 + joint * 0.05, aw2 = clamp(px * 0.10, 0.012, 0.2);
+        float left = smoothstep(0.445 - aw2, 0.485 + aw2, lie), thin = smoothstep(0.30, 0.445, lie) * (1.0 - left); // lying snow, then a trodden film
+        float walk = smoothstep(2.75, 2.55, rd) * mix(0.80, 1.0, pave);
+        float plaza = smoothstep(0.25, -0.15, path) * smoothstep(0.6, 1.4, gm.r);
+        vec3 packed = snow * vec3(0.80, 0.80, 0.82);
+        vec3 swept = mix(mix(stone, vec3(0.36, 0.38, 0.42), thin * 0.75), packed, left * 0.92);
+        vec3 trail = mix(vec3(0.26, 0.25, 0.25), vec3(0.40, 0.41, 0.44), rough) * (0.90 + 0.2 * grit * fine);
+        float paved = max(smoothstep(0.35, 0.60, pave + (sml.x - 0.5) * 0.3), walk);
+        vec3 col = mix(snow, swept, paved);
+        col = mix(col, mix(trail, packed, left * 0.6), plaza * 0.85 * (1.0 - walk));
 
-        // kerb: pale lip then a dark gutter
-        float land = smoothstep(-0.10, -0.02, vWPos.y);
-        col = mix(col, vec3(0.42, 0.44, 0.49), smoothstep(0.55, 0.40, gm.r) * smoothstep(-0.05, 0.05, gm.r) * 0.85 * land);
-        // asphalt: wheel tracks worn dark, slush between lanes, snow creeping in from the gutter
+        // people have been about: thick along the walks, and the odd line of prints wandering over the lawns
+        float wander = abs(big.x - 0.5) / (length(big.yz * vec2(0.022, 0.060)) + 0.004);
+        float tread = max(smoothstep(4.6, 2.6, gm.r) * 0.30, max(plaza * 0.5, smoothstep(0.50, 0.30, wander) * 0.60));
+        gDent = boots(gp * 1.45, tread) * off * fine * mix(1.0, left, paved); col *= 1.0 - gDent * 0.30;
+
+        // kerb: worn stone lip then a dark gutter
+        float kerbed = smoothstep(0.50, 0.38, gm.r) * smoothstep(-0.05, 0.05, gm.r);
+        col = mix(col, vec3(0.24, 0.245, 0.26), kerbed * 0.85 * land);
+        // the plough's leavings: a broken, lumpy ridge along the kerb, dirty on the road side
+        float ridge = gm.r - 0.65 - (sml.x - 0.5) * 0.7, heap = exp(-ridge * ridge * 3.2) * smoothstep(0.34 + pave * 0.16, 0.46 + pave * 0.18, mid.x * 0.6 + sml.x * 0.4) * land;
+        heap *= smoothstep(-0.75, -0.2, gm.r);
+        // asphalt: wheel tracks worn to wet black, slush between lanes, snow creeping in from the gutter
         float aw = clamp(px * 0.6, 0.03, 0.5), road = smoothstep(aw, -aw, gm.r) * land;
-        float lat = gm.g, k = gm.a;
-        float tr = k < 0.5 ? wheel(lat, 2.5, 0.34) : k < 1.5 ? max(wheel(lat, 1.95, 0.32), wheel(lat, 5.55, 0.32)) : max(wheel(lat, 4.6, 0.36), wheel(lat, 8.7, 0.36));
-        tr = mix(tr, 0.8, clamp(gm.b, 0.0, 1.0));
-        tr = mix(0.45, 1.0, tr * (0.45 + 0.8 * mid.x));
-        vec3 tar = mix(vec3(0.040, 0.042, 0.050), vec3(0.066, 0.068, 0.078), rough) * (0.9 + 0.2 * grit * fine);
-        vec3 slush = mix(vec3(0.085, 0.090, 0.108), vec3(0.200, 0.212, 0.245), smoothstep(0.35, 0.8, mid.x));
-        vec3 asphalt = mix(slush, tar, clamp(tr, 0.0, 1.0));
-        float creep = smoothstep(-1.5, -0.05, gm.r + (mid.x - 0.5) * 1.5 + (rough - 0.5) * 0.8);
-        asphalt = mix(asphalt, snow * 0.86, creep * 0.85);
+        float lat = gm.g + (sml.x - 0.5) * 0.16, k = gm.a;
+        float tr = k < 0.5 ? wheel(lat, 2.5, 0.40) : k < 1.5 ? max(wheel(lat, 1.95, 0.38), wheel(lat, 5.55, 0.38)) : max(wheel(lat, 4.6, 0.42), wheel(lat, 8.7, 0.42));
+        tr = mix(tr, 0.85, clamp(gm.b, 0.0, 1.0));
+        float mush = smoothstep(0.50, 0.66, mid.x * 0.40 + big.x * 0.20 + sml.x * 0.27 + tiny.x * 0.13 - tr * 0.16 + 0.03);
+        vec3 tar = mix(vec3(0.017, 0.018, 0.021), vec3(0.036, 0.037, 0.041), rough) * (0.85 + 0.3 * grit * fine);
+        vec3 slush = mix(vec3(0.085, 0.092, 0.110), vec3(0.250, 0.268, 0.305), smoothstep(0.35, 0.75, rough));
+        vec3 asphalt = mix(tar * (1.0 - tr * 0.45), slush, mush * 0.55);
+        float creep = smoothstep(-1.15, -0.25, gm.r + (mid.x - 0.5) * 1.6 + (rough - 0.5) * 1.1);
+        asphalt = mix(asphalt, mix(slush, snow * 0.8, 0.6), creep * 0.9);
         col = mix(col, asphalt, road);
+        col = mix(col, mix(snow, slush, smoothstep(0.35, -0.35, ridge) * 0.65) * (0.90 + 0.2 * tiny.x), clamp(heap * 1.5, 0.0, 1.0));
+        float wet = road * (1.0 - mush * 0.85) * (1.0 - creep) * (1.0 - clamp(heap * 1.5, 0.0, 1.0));
+        if (wet > 0.02) { // lamps, windows and a breath of sky lying in the wet road
+          vec3 V = normalize(vWPos - cameraPosition), R = reflect(V, normalize(vec3((sml.y + tiny.y * 0.7) * 0.030, 1.0, (sml.z + tiny.z * 0.7) * 0.030)));
+          R.y = max(R.y, 0.06); float fr = 0.05 + 0.95 * pow(1.0 - max(0.0, -V.y), 5.0);
+          gWet = (kitMirror(vWPos, R / max(0.3, length(R.xz)), 2.0 + tiny.x * 1.8, 3.0, 2.2) * (0.13 + 0.12 * tr) + vec3(0.022, 0.040, 0.078) * (fr + 0.05)) * wet * (0.55 + 0.9 * tiny.x * sml.x);
+        }
         diffuseColor.rgb = col;
-        float wild = (1.0 - road) * (1.0 - max(walk, pave * 0.8)) * (1.0 - plaza * 0.7);`)
+        float wild = (1.0 - road) * (1.0 - paved * 0.9) * (1.0 - plaza * 0.7);`)
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
         {
-          // ploughed bank beside the walk, shaded from the distance map's slope
           vec2 tx = uRect.zw; vec2 uv0 = (gp - uRect.xy) * uRect.zw;
           vec2 g = vec2(texture2D(uMap, uv0 + vec2(tx.x, 0.0)).r, texture2D(uMap, uv0 + vec2(0.0, tx.y)).r) - gm.r;
-          float s = gm.r - 3.7 - (mid.x - 0.5) * 0.8, bank = -s * exp(-s * s * 0.9) * 1.1 * (1.0 - pave) * step(-3.0, s);
-          vec2 sl = slope * (0.25 + 0.75 * wild) * 0.95 + g * bank;
+          vec2 bump = (sml.yz * 0.83 * 0.10 + tiny.yz * 2.9 * 0.030 * fine) * (0.25 + 0.75 * max(wild, heap * 1.6)) * (1.0 - road * 0.8);
+          vec2 sl = slope * (0.25 + 0.75 * wild) * 0.95 + bump - g * ridge * heap * 3.4;
           normal = normalize(normal - (viewMatrix * vec4(sl.x, 0.0, sl.y, 0.0)).xyz * land);
         }`)
+      .replace('reflectedLight.indirectDiffuse += diffuseColor.rgb * kitLocal(vWPos, inverseTransformDirection(normal, viewMatrix));',
+        `reflectedLight.indirectDiffuse += diffuseColor.rgb * soften(kitLocal(vWPos, inverseTransformDirection(normal, viewMatrix)));
+        { vec3 D = reflectedLight.directDiffuse; float q = kitLum(D) + 1e-5; // the sleigh's lantern on shaded snow: cream, not rust
+          reflectedLight.directDiffuse = mix(D, vec3(1.12, 0.98, 0.80) * q, 0.75 * smoothstep(0.0, 0.7, (D.r - D.b) / q)); }`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
-        totalEmissiveRadiance += col * vec3(1.0, 0.66, 0.40) * vGround.y * 0.012 * uGlow; // the town's glow, bounced off low cloud
+        totalEmissiveRadiance += gWet * uGlow;
         { vec2 cell = floor(gp * 4.0); float gh = kitHash(cell);
           float tw = pow(max(0.0, sin(uTime * (0.35 + gh * 1.3) + gh * 400.0)), 10.0);
           vec2 q = fract(gp * 4.0) - 0.5;
-          totalEmissiveRadiance += (wild * 0.9 + 0.1) * (1.0 - road) * step(0.978, gh) * tw * smoothstep(0.30, 0.05, length(q)) * vec3(0.85, 0.95, 1.25) * smoothstep(150.0, 50.0, vFogD); }`);
+          totalEmissiveRadiance += wild * (1.0 - road) * step(0.984, gh) * tw * smoothstep(0.30, 0.05, length(q)) * vec3(0.75, 0.85, 1.05) * 0.7 * smoothstep(150.0, 50.0, vFogD); }`);
   };
   return m;
 }
@@ -214,16 +239,16 @@ function land(ctx: WorldCtx, mat: THREE.Material) {
     const R = grid[0].length - 1, CX = 20, CZ = 18;
     for (let ci = 0; ci < cols; ci += CX) for (let cj = 0; cj < R; cj += CZ) {
       const w = Math.min(CX, cols - ci), h = Math.min(CZ, R - cj);
-      const pos = new Float32Array((w + 1) * (h + 1) * 3), nor = new Int8Array((w + 1) * (h + 1) * 4), ag = new Float32Array((w + 1) * (h + 1) * 2), idx: number[] = [];
+      const pos = new Float32Array((w + 1) * (h + 1) * 3), nor = new Int8Array((w + 1) * (h + 1) * 4), ag = new Float32Array((w + 1) * (h + 1)), idx: number[] = [];
       for (let j = 0, v = 0; j <= h; j++) for (let i = 0; i <= w; i++, v++) {
         const x = X0 + (ci + i) * cell, z = grid[ci + i][cj + j];
-        pos.set([x, 0, z], v * 3); nor[v * 4 + 1] = 127; ag.set([pavedAt(x, z), warmAt(x, z)], v * 2);
+        pos.set([x, 0, z], v * 3); nor[v * 4 + 1] = 127; ag[v] = pavedAt(x, z);
         if (i < w && j < h) idx.push(v, v + w + 1, v + 1, v + 1, v + w + 1, v + w + 2);
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
-      g.setAttribute('aGround', new THREE.BufferAttribute(ag, 2));
+      g.setAttribute('aGround', new THREE.BufferAttribute(ag, 1));
       g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere!.radius += 30;
       const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true;
       ctx.root.add(mesh);
@@ -231,36 +256,40 @@ function land(ctx: WorldCtx, mat: THREE.Material) {
   }
 }
 
-/** Snow lip over layered limestone, dropping into the lake, with loose blocks at the waterline. */
+/** Snowed-over limestone bank sloping into the lake, bare rock showing where it is steep, with tumbled blocks along the waterline. */
 function shoreline(ctx: WorldCtx) {
-  const rng = makeRng(77), step = 4, chunk = 40;
-  const strata = [0xf0e2c4, C.limestone, 0xdcc4a0, 0xc7a98c, 0x8d7a86];
-  const N = Math.ceil((X1 - X0) / step), jit = Array.from({ length: N + 1 }, () => [rng.range(-0.35, 0.35), rng.range(-0.22, 0.22), rng.range(-0.3, 0.3)]);
-  // [distance outside waterline, height, jitter weight]
-  const prof: [number, number, number][] = [[LIP + 0.4, -0.06, 0], [1.7, 0.2, 0.4], [0.95, 0.04, 1], [0.88, -0.26, 1], [0.8, -0.72, 1], [0.38, -0.78, 1], [0.28, -1.2, 1], [0.2, -1.75, 1], [-1.2, -2.6, 0]];
+  const rng = makeRng(77), step = 2.5, chunk = 64, N = Math.ceil((X1 - X0) / step);
+  const wav = (x: number, k: number) => Math.sin(x * 0.61 * k + k * 9) * 0.45 + Math.sin(x * 0.23 * k + 2) * 0.35 + Math.sin(x * 1.37 * k + k) * 0.3;
+  const shelf = Array.from({ length: N + 1 }, (_, i) => [rng.range(-0.22, 0.22), rng.range(-0.22, 0.22), i]);
+  // [distance outside waterline, height, how far it wanders]
+  const prof: [number, number, number][] = [[LIP + 0.5, -0.06, 0], [1.75, 0.20, 0.12], [1.25, 0.06, 0.35], [0.80, -0.55, 0.5], [0.38, -0.86, 0.6], [-0.10, -1.50, 0.5], [-1.4, -2.6, 0]];
   for (const side of [-1, 1] as const) for (let c = 0; c < N; c += chunk) {
-    const b = new Builder(), at = (i: number, r: number): [number, number, number] => {
-      const x = X0 + i * step, l = lakeAt(x), [d, y, w] = prof[r];
-      return [x, y + jit[i][2] * w * (r > 2 ? 0.22 : 0.12), l.z + side * (l.r + d + jit[i][r % 2] * w)];
-    };
-    for (let r = 0; r < prof.length - 1; r++) {
-      const t: number[] = [];
-      for (let i = c; i < Math.min(N, c + chunk); i++) {
-        const p = at(i, r), q = at(i + 1, r), s = at(i + 1, r + 1), u = at(i, r + 1);
-        if (side < 0) t.push(...p, ...u, ...s, ...p, ...s, ...q); else t.push(...p, ...s, ...u, ...p, ...q, ...s);
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3)); g.computeVertexNormals();
-      b.mesh(g, r < 2 ? C.snow : (x) => strata[Math.min(4, (r >> 1) + ((Math.floor(x / 9) * 7 + r) % 3 === 0 ? 1 : 0))], { snow: r < 2 || r === 4 ? 1 : 0, glow: r > 2 ? 0.05 : 0 });
-      g.dispose();
+    const b = new Builder(), v: number[] = [], idx: number[] = [], w = Math.min(chunk, N - c), R = prof.length;
+    for (let i = 0; i <= w; i++) {
+      const x = X0 + (c + i) * step, l = lakeAt(x), j = shelf[c + i];
+      prof.forEach(([d, y, k], r) => v.push(x, y + (wav(x + r * 13, 1.7) * 0.22 + j[0]) * k, l.z + side * (l.r + d + (wav(x + side * 40, 1) + wav(x + r * 31, 2.3) * 0.5 + j[1]) * k)));
+      if (i < w) for (let r = 0; r < R - 1; r++) { const o = i * R + r; if (side < 0) idx.push(o, o + 1, o + R + 1, o, o + R + 1, o + R); else idx.push(o, o + R + 1, o + 1, o, o + R, o + R + 1); }
     }
-    for (let i = c; i < Math.min(N, c + chunk); i++) if (rng.chance(0.42)) {
-      const x = X0 + (i + rng()) * step, l = lakeAt(x), s = rng.range(0.45, 1.15);
-      b.sphere(s, rng.pick([C.limestone, 0xcdb898, 0xb7a5a0]), { x, y: -1.5, z: l.z + side * (l.r - rng.range(-0.2, 0.7)), sy: 0.62, sx: 1.3, ry: rng() * 3, detail: 0, snow: 0.45, glow: 0.03 });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
+    b.mesh(g, (x, y) => (y > -0.02 ? C.snow : y < -1.2 ? 0x4e4a43 : Math.sin(x * 0.7) + Math.sin(x * 0.19) > 0.3 ? 0x8f8674 : 0x7c7567), { smooth: true, mat: 'stone' });
+    g.dispose();
+    for (let i = c; i < c + w; i++) if (rng.chance(0.34)) {
+      const x = X0 + (i + rng()) * step, l = lakeAt(x), s = rng.range(0.35, 1) ** 1.4 * 1.35, up = rng();
+      b.mesh(rock, rng.pick([0x9a907c, 0x877f6e, 0x746f64]), { s, x, y: -1.62 + up * 0.8, z: l.z + side * (l.r - 0.5 + up * 1.2), sy: 0.6, sx: rng.range(1.0, 1.5), ry: rng() * 3, rx: rng.range(-0.25, 0.25), rz: rng.range(-0.2, 0.2), snow: 0.95, smooth: true, mat: 'stone' });
     }
     ctx.root.add(b.build({ castShadow: false }));
   }
 }
+/** A worn, squarish block. */
+const rock = (() => {
+  const g = new THREE.SphereGeometry(1, 7, 5), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const v = [p.getX(i), p.getY(i), p.getZ(i)], k = (Math.abs(v[0]) ** 4 + Math.abs(v[1]) ** 4 + Math.abs(v[2]) ** 4) ** 0.25, n = 0.9 + 0.16 * Math.sin(v[0] * 4.1 + v[2] * 2.7 + v[1] * 3.3);
+    p.setXYZ(i, (v[0] / k) * n, (v[1] / k) * n, (v[2] / k) * n);
+  }
+  g.computeVertexNormals(); return g;
+})();
 
 /** Lane paint, crosswalks, and the snow-capped barrier down the middle of I-35. */
 function markings(ctx: WorldCtx) {
@@ -270,10 +299,10 @@ function markings(ctx: WorldCtx) {
     let b = bs.get(k); if (!b) bs.set(k, (b = new Builder()));
     return b;
   };
-  const Y = 0.05, WHITE = 0xc9cdf0, YELLOW = 0xd9b45a;
+  const Y = 0.05, WHITE = 0x9fa1a3, YELLOW = 0xa8823a;
   const dry = (x: number, z: number) => shoreDist(x, z) > 7;
   const tick = (x: number, z: number, ry: number, len: number, w: number, col: number) => {
-    at(x, z).mesh(quad, col, { x, y: Y, z, ry, sx: len, sz: w, snow: 0, glow: 0.05 });
+    at(x, z).mesh(quad, col, { x, y: Y, z, ry, sx: len, sz: w, snow: 0 });
   };
   for (const r of ROADS) {
     const others = ROADS.filter((o) => o !== r && !(o.id.startsWith('congress') && r.id.startsWith('congress')));
@@ -293,7 +322,7 @@ function markings(ctx: WorldCtx) {
       if (r.kind === 'highway') for (let s = 3; s < len; s += 6) {
         const x = ax + dx * s, z = az + dz * s;
         if (clearOf(x, z) < 6 || !dry(x, z)) continue;
-        at(x, z).box(6, 0.5, 1.1, 0x8f93c4, { x, z, ry }).box(6, 0.55, 0.5, 0xa9add6, { x, y: 0.5, z, ry });
+        at(x, z).box(6, 0.5, 1.1, 0x8a8a88, { x, z, ry }).box(6, 0.55, 0.5, 0x979692, { x, y: 0.5, z, ry });
       }
       // continental crosswalks wherever another street crosses
       for (const o of others) {

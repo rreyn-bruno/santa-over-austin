@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BEND_PARS, FOG_PARS, worldUniforms } from '../kit/shaders';
 import { BLEND, rand, SDF, type Clock, type Tint } from './common';
 
-export const enum Shape { Glow, Spark, Star, Heart, Flake, Confetti, Bell, Streak }
+export const enum Shape { Glow, Spark, Star, Heart, Flake, Powder, Streak = 7 }
 
 /** A family of particles. Ranges are [min, max]. */
 export interface Style {
@@ -89,10 +89,10 @@ void main(){
   if (vShape == 0) mv.xyz *= 1.0 - aLook.x * 0.75 / vFogD; // lift big glows clear of the ground they light
   gl_Position = projectionMatrix * mv;
 
-  float pop = vShape >= 2 && vShape <= 6 ? 1.0 - pow(1.0 - min(1.0, age * 5.0), 3.0) * (1.0 - age * 6.0) : min(1.0, 0.35 + age * 9.0);
+  float pop = vShape >= 2 && vShape <= 4 ? 1.0 - pow(1.0 - min(1.0, age * 5.0), 3.0) * (1.0 - age * 6.0) : min(1.0, 0.35 + age * 9.0);
   float size = aLook.x * pop * mix(1.0, aLook.y, u);
   float ang = ph + aLook.z * age;
-  if (vShape == 6 || vShape == 3) ang = sin(age * 3.0 + ph) * 0.35;            // bells and hearts rock, they don't spin
+  if (vShape == 3) ang = sin(age * 3.0 + ph) * 0.35;            // hearts rock, they don't spin
   if (vShape == 1) ang = aLook.z * age;
   if (vShape == 7) {
     vec3 v = mat3(viewMatrix) * ((aVel.xyz - g / k) * e + g / k);
@@ -126,13 +126,11 @@ void main(){
   else if (vShape == 1) {
     vec2 q = abs(p);
     float arms = exp(-q.x * 26.0) * pow(max(0.0, 1.0 - q.y), 2.0) + exp(-q.y * 26.0) * pow(max(0.0, 1.0 - q.x), 2.0);
-    light = arms * 0.95 + halo * 0.45 + smoothstep(0.2, 0.05, r) * 0.6;
+    light = arms * 0.32 + halo * 0.40 + smoothstep(0.24, 0.05, r) * 0.95;
   } else if (vShape == 7) {
     light = exp(-p.y * p.y * 170.0) * pow(max(0.0, 1.0 - abs(p.x)), 1.4) * (0.55 + 0.45 * p.x) * 1.7 + halo * 0.12;
   } else if (vShape == 5) {
-    vec2 q = abs(vec2(p.x, p.y / max(0.12, abs(vFlip))));
-    solid = smoothstep(aa, -aa, max(q.x - 0.42, q.y - 0.72));
-    shade = 0.68 + 0.42 * vFlip;
+    solid = halo * 0.85; shade = 0.85 + 0.15 * vFlip; // a puff of loose snow
   } else {
     float d;
     if (vShape == 2) { d = sdStar5(p, 0.8, 0.46); float a = atan(p.x, p.y + 1e-5) / 0.628318; shade = mix(0.72, 1.18, step(0.5, fract(a * 0.5 + 0.001))); }
@@ -141,20 +139,13 @@ void main(){
       float a = atan(p.x, p.y + 1e-5), s = 1.0471976; a = abs(mod(a + s * 0.5, s) - s * 0.5);
       vec2 q = r * vec2(sin(a), cos(a));
       d = min(seg(q, vec2(0.0), vec2(0.0, 0.82)), min(seg(q, vec2(0.0, 0.36), vec2(0.17, 0.53)), seg(q, vec2(0.0, 0.58), vec2(0.15, 0.73)))) - 0.045;
-    } else {
-      vec2 q = vec2(abs(p.x), p.y);
-      float w = q.y > 0.15 ? sqrt(max(0.0, 0.1225 - (q.y - 0.15) * (q.y - 0.15))) : 0.35 + 0.24 * pow(max(0.0, 0.15 - q.y) / 0.55, 2.0);
-      d = max((q.x - w) * 0.85, max(q.y - 0.52, -0.42 - q.y));
-      d = min(d, length(q - vec2(min(q.x, 0.6), -0.44)) - 0.08);
-      d = min(d, min(length(q - vec2(0.0, -0.62)) - 0.15, abs(length(q - vec2(0.0, 0.6)) - 0.11) - 0.04));
-      shade = (0.8 + 0.6 * smoothstep(0.28, 0.0, abs(p.x + 0.16))) * (1.0 - 0.45 * smoothstep(0.05, 0.0, abs(q.y + 0.34)));
-    }
+    } else d = 1.0;
     solid = smoothstep(aa, -aa, d);
     light = 0.30 * exp(-max(0.0, d) * 5.0) * smoothstep(1.0, 0.55, r) * (1.0 - solid);
   }
   float haze = 1.0 - cityFog() * 0.7;
   vec3 c = vCol * (light + solid * shade) + vec3(1.0, 0.85, 0.65) * light * vHot * 0.5 * vFade;
-  float a = solid * min(1.0, vFade) * (vShape == 5 ? 1.0 : 0.72);
+  float a = solid * min(1.0, vFade) * (vShape == 5 ? 0.75 : 0.72);
   if (light + solid < 0.004) discard;
   gl_FragColor = vec4(c * mix(uGlow, 1.0, solid) * haze, a * haze);
 }`;

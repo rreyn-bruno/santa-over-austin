@@ -10,12 +10,12 @@ const FLASH: Style = { shape: Shape.Glow, size: [26, 30], life: [0.3, 0.36] };
 const PETAL: Style = { shape: Shape.Streak, size: [2.8, 3.6], life: [1.5, 2.1], gravity: -5, drag: 2.0, grow: 0.7 };
 const EMBER: Style = { shape: Shape.Spark, size: [1.4, 2.0], life: [1.9, 2.7], gravity: -3.5, drag: 1.9, twinkle: 1 };
 const FROND: Style = { shape: Shape.Streak, size: [2.8, 3.8], life: [2.5, 3.5], gravity: -9, drag: 1.15, grow: 0.8, twinkle: 0.3 };
-const PEN: Style = { shape: Shape.Spark, size: [2.3, 2.8], life: [1.9, 2.5], gravity: -1.6, drag: 2.7, twinkle: 0.25 };
+const PEN: Style = { shape: Shape.Spark, size: [1.6, 2.1], life: [1.9, 2.5], gravity: -1.6, drag: 2.7, twinkle: 0.25 };
 
 type Pattern = 'peony' | 'willow' | 'ring' | 'heart' | 'star' | 'texas';
 const PROGRAMME: Pattern[] = ['peony', 'willow', 'texas', 'ring', 'peony', 'heart', 'willow', 'star'];
-const WHITE = tint(0xffe9cf, 0.8), BLUE = tint(0x3d7bff, 1.3);
-const PAIRS: readonly (readonly [Tint, Tint])[] = [[T.red, T.gold], [T.green, WHITE], [T.gold, T.red], [T.ice, WHITE], [T.pink, T.gold], [T.green, T.red]];
+const WHITE = tint(0xffe9cf, 0.8), BLUE = tint(0x5f86d8, 1.1);
+const PAIRS: readonly (readonly [Tint, Tint])[] = [[T.red, T.gold], [T.green, WHITE], [T.gold, T.red], [T.ice, WHITE], [T.orange, T.gold], [T.green, WHITE]];
 
 interface Shell { on: boolean; t: number; rise: number; from: THREE.Vector3; to: THREE.Vector3; pattern: Pattern }
 
@@ -86,7 +86,7 @@ export class Fireworks {
       const t = rand(-0.5, 0.5), flat = CIRCLE.map((v, i) => (i % 2 ? v * 0.42 : v));
       this.draw(flat, x, y, z, 19, a, t); this.sphere(PETAL, 64, x, y, z, 9, 0.1, b); this.pool.emit(FLASH, x, y, z, 0, 0, 0, glow(a));
     } else if (pattern === 'heart') {
-      this.draw(HEART, x, y, z, 15, T.red); this.draw(HEART, x, y, z, 11.5, T.pink, 0, 0.08); this.pool.emit(FLASH, x, y, z, 0, 0, 0, glow(T.pink));
+      this.draw(HEART, x, y, z, 15, T.red); this.draw(HEART, x, y, z, 11.5, T.amber, 0, 0.08); this.pool.emit(FLASH, x, y, z, 0, 0, 0, glow(T.red));
     } else if (pattern === 'star') {
       this.draw(YULE, x, y, z, 16, T.gold); this.draw(YULE, x, y, z, 8, T.orange, 0, 0.06); this.sphere(EMBER, 36, x, y, z, 17, 0.5, T.cream, 0.4);
       this.pool.emit(FLASH, x, y, z, 0, 0, 0, glow(T.gold));

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Builder, type Color, type P } from '../kit/Builder';
 import { actorMaterial } from '../kit/materials';
-import { BEND_PARS, FOG_PARS, worldUniforms } from '../kit/shaders';
-import { BULBS, C, WARM_BULBS } from '../core/palette';
+import { BEND_PARS, FOG_PARS, patchMaterial, worldUniforms } from '../kit/shaders';
+import { C, WARM_BULBS } from '../core/palette';
 import { clamp, damp, lerp, makeRng, smooth } from '../core/rng';
 
 export interface SleighPose {
@@ -21,48 +21,113 @@ type V3 = [number, number, number];
 type Ring = [number, number, number, number, number];
 
 const TAU = Math.PI * 2;
-const COAT = 0xc07a48, COAT_DARK = 0x8f5638, CREAM = 0xffe6c2, ANTLER = 0xf2cf98, SKIN = 0xf3b48f, FUR = 0xfff6e6, HAIR = 0xf7ead4;
-const GOLD = 0xf9bf45, SUIT = 0xe02f39, SUIT_DARK = 0xb5202f, SACK = 0x2b8a5c;
+const mix = (() => { const a = new THREE.Color(), b = new THREE.Color(); return (p: number, q: number, t: number) => a.setHex(p).lerp(b.setHex(q), clamp(t, 0, 1)).getHex(); })();
+/* cloth, hide and horn */
+const COAT = 0x98806a, COAT_DARK = 0x64503f, PALE = 0xd6cab8, HORN = 0x9c8362, HORN_TIP = 0xe6d8bc, SKIN = 0xd09a7c, RUDDY = 0xb9604e, FUR = 0xe9e2d6, FUR_SHADE = 0xa9a29a, HAIR = 0xded9d0, HAIR_SHADE = 0x9d9a98;
+const SUIT = 0xa3161f, SUIT_DARK = 0x740e17, LEATHER = 0x2b1a14, BLACK = 0x15131a;
+/* the sleigh */
+const LACQUER = 0xa5101b, LACQUER_DARK = 0x4a070d, BRASS = 0xa9793a, WOODEN = 0x4a2c1d;
+
+/* ------------------------------------------------------------------ light carried by the sleigh */
+
+/** Lantern on its crook, coach lamps on the dash, the leader's nose: world position, then colour times strength. */
+const lamps = { uLampP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }, uLampC: { value: [new THREE.Vector3(2.5, 1.28, 0.46), new THREE.Vector3(1.25, 0.68, 0.28), new THREE.Vector3(0.95, 0.05, 0.02)] } };
+
+/**
+ * The actor surface, truly lit by the sleigh's own lamps: warm light falls off across Santa, the sack and the nearest
+ * reindeer, brass and lacquer catch it, and the moon draws a thin cool edge so the team stands out from dark streets.
+ */
+const crewMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { fx: true, cut: false, actor: true, key: 'crew' });
+{
+  const base = crewMaterial.onBeforeCompile;
+  crewMaterial.onBeforeCompile = (sh, r) => {
+    base.call(crewMaterial, sh, r);
+    Object.assign(sh.uniforms, lamps);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uLampP[3]; uniform vec3 uLampC[3];')
+      // fur and wool are too fine for relief at this size, and lacquer should look red before it looks shiny
+      .replace('if (kitH != 0.0)', 'if (kitH != 0.0 && sid != 11 && sid != 12)').replace('* gloss * 1.6;', '* gloss * (sid == 8 ? 0.65 : 1.5);')
+      // the light that brightens the streets hangs under the sleigh: keep it off the crew, who have lamps of their own
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= UNROLLED_LOOP_INDEX == 0 ? 0.05 : 0.5;'))
+      .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+        {
+          vec3 nW = inverseTransformDirection(normal, viewMatrix), eye = normalize(cameraPosition - vWPos), shine = vec3(0.0);
+          for (int i = 0; i < 3; i++) {
+            vec3 d = uLampP[i] - vWPos; float r2 = dot(d, d); d *= inversesqrt(r2 + 1e-4);
+            vec3 e = uLampC[i] / (0.7 + r2 * 0.34);
+            reflectedLight.directDiffuse += diffuseColor.rgb * e * clamp(dot(nW, d) * 0.72 + 0.28, 0.0, 1.0);
+            shine += e * pow(max(0.0, dot(nW, normalize(d + eye))), 26.0);
+          }
+          const vec3 moonD = vec3(-0.62, 0.757, -0.207);
+          vec3 nS = inverseTransformDirection(nonPerturbedNormal, viewMatrix); // the outline follows the form, not the nap of the cloth
+          float edge = pow(1.0 - clamp(dot(nS, eye), 0.0, 1.0), 2.6) * smoothstep(-0.45, 0.6, dot(nS, moonD));
+          reflectedLight.directDiffuse += (diffuseColor.rgb * 1.1 + 0.09) * vec3(0.55, 0.72, 1.05) * edge * 1.35;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.62, 0.70, 0.86) * clamp(dot(nW, moonD) * 0.7 + 0.3, 0.0, 1.0) * 0.55; // up here nothing stands between them and the moon
+          shine += vec3(0.5, 0.65, 0.9) * pow(max(0.0, dot(nW, normalize(moonD + eye))), 40.0) * 0.8;
+          reflectedLight.directDiffuse += shine * (sid == 6 ? diffuseColor.rgb * 3.4 : vec3(sid == 8 ? 0.16 : 0.0));
+        }`);
+  };
+}
 
 /* ------------------------------------------------------------------ modelling helpers */
 
-/** Builder with toy defaults: nothing collects snow, everything glows a touch so it reads on dark ground and on snow. */
-class Toy extends Builder {
+/** Builder for the crew: nothing lights itself, nothing collects snow unless asked. */
+class Craft extends Builder {
   override mesh(g: THREE.BufferGeometry, color: Color, p: P = {}): this {
-    return super.mesh(g, color, { ...p, snow: 0, glow: p.glow ?? 0.08 });
+    return super.mesh(g, color, { ...p, snow: p.snow ?? 0, mat: p.mat ?? 'plain' });
   }
   /** Low-cost ellipsoid. */
   ball(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: Color, p: P & { w?: number; h?: number } = {}): this {
     return this.mesh(ballGeo(p.w ?? 8, p.h ?? 6), color, { smooth: true, ...p, x, y, z, sx: rx, sy: ry, sz: rz });
   }
-  tube(t: Tube, color: Color, p: P = {}): this {
-    return this.mesh(grid(t.rings.map((_, i) => ringPoints(t, i, 0, 0, TAU, t.sides)), true), color, { smooth: true, ...p });
+  tube(t: Tube, color: Color, p: P & { ruffle?: (x: number, y: number, z: number) => number } = {}): this {
+    return this.mesh(ruffle(grid(t.rings.map((_, i) => ringPoints(t, i, 0, 0, TAU, t.sides)), true), p.ruffle), color, { smooth: true, ...p });
   }
   /** A strip of cloth or leather lying on a tube's surface: ring range a..b, angle range from..to (0 = top, + = right). */
-  wrap(t: Tube, a: number, b: number, from: number, to: number, off: number, color: Color, p: P = {}): this {
+  wrap(t: Tube, a: number, b: number, from: number, to: number, off: number, color: Color, p: P & { ruffle?: (x: number, y: number, z: number) => number } = {}): this {
     const nt = Math.max(1, Math.ceil(b - a)), full = to - from > TAU - 0.01;
     const na = Math.max(2, Math.ceil(((to - from) / TAU) * t.sides * 1.5)), rows: THREE.Vector3[][] = [];
     for (let i = 0; i <= nt; i++) rows.push(ringPoints(t, lerp(a, b, i / nt), off, from, to, na));
-    return this.mesh(grid(rows, full), color, { smooth: true, ...p });
+    return this.mesh(ruffle(grid(rows, full), p.ruffle), color, { smooth: true, ...p });
   }
   /** Round wire through points. */
   wire(pts: V3[], r: number, segs: number, color: Color, p: P & { closed?: boolean; sides?: number } = {}): this {
     const curve = new THREE.CatmullRomCurve3(pts.map((q) => new THREE.Vector3(...q)), !!p.closed);
     return this.mesh(new THREE.TubeGeometry(curve, segs, r, p.sides ?? 5, !!p.closed), color, { smooth: true, ...p });
   }
+  /** Tapering limb through points: x, y, z, radius. For tines, locks of hair, fingers. */
+  taper(pts: [number, number, number, number][], sides: number, color: Color, p: P = {}): this {
+    return this.tube({ rings: pts.map(([x, y, z, r]) => [x, y, z, r, r]), sides, up: new THREE.Vector3(0.31, 0.2, 0.93) }, color, p);
+  }
+  /** Roll of thick fur, lumpy so its outline is never a clean circle. */
+  furRoll(r: number, thick: number, segs: number, p: P = {}): this {
+    return this.mesh(ruffle(new THREE.TorusGeometry(r, thick, 6, segs), tufts(thick * 0.34, 11 / (r + thick))), (x, y, z) => mix(FUR_SHADE, FUR, 0.62 + tufts(0.5, 11 / (r + thick))(x, y, z)), { smooth: true, mat: 'fur', ...p });
+  }
+  /** Parcel in paper, tied with ribbon. */
   gift(x: number, y: number, z: number, w: number, h: number, d: number, paper: number, ribbon: number, rx = 0, ry = 0, rz = 0): this {
     this.pushR(x, y, z, rx, ry, rz);
-    this.box(w, h, d, paper, { glow: 0.12 });
-    this.box(w * 0.2, h + 0.03, d + 0.03, ribbon, { glow: 0.16 }).box(w + 0.03, h + 0.03, d * 0.2, ribbon, { glow: 0.16 });
-    for (const s of [-1, 1]) this.mesh(ballGeo(5, 3), ribbon, { x: s * w * 0.17, y: h + 0.06, sx: w * 0.2, sy: 0.08, sz: 0.09, rz: s * 0.5, glow: 0.16 });
+    this.box(w, h, d, paper, { mat: 'cloth' });
+    this.box(w * 0.11, h + 0.02, d + 0.02, ribbon).box(w + 0.02, h + 0.02, d * 0.11, ribbon);
+    for (const s of [-1, 1]) this.mesh(ballGeo(5, 3), ribbon, { x: s * w * 0.13, y: h + 0.04, sx: w * 0.15, sy: 0.05, sz: 0.07, rz: s * 0.5, smooth: true });
     return this.pop();
   }
   /** Build without shadows. Actors never cast (the game draws a blob) and never fall into a tower's shade. */
   finish(): THREE.Group {
     const g = this.build({ actor: true, castShadow: false });
-    g.children.forEach((o) => { o.receiveShadow = false; o.frustumCulled = false; });
+    g.children.forEach((o) => { o.receiveShadow = false; o.frustumCulled = false; if ((o as THREE.Mesh).material === actorMaterial) (o as THREE.Mesh).material = crewMaterial; });
     return g;
   }
+}
+
+/** Smooth lumps as a function of place, for fur, folds and locks. */
+const tufts = (amp: number, f: number) => (x: number, y: number, z: number) => amp * (Math.sin(x * f + z * f * 0.7) * Math.cos(z * f * 1.1 - y * f * 0.6) * 0.6 + Math.sin(y * f * 1.7 + x * f * 1.3 + 1.7) * 0.4);
+/** Push a skin in and out along its normals. */
+function ruffle(g: THREE.BufferGeometry, by?: (x: number, y: number, z: number) => number): THREE.BufferGeometry {
+  if (!by) return g;
+  const p = g.attributes.position as THREE.BufferAttribute, n = g.attributes.normal as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = by(x, y, z); p.setXYZ(i, x + n.getX(i) * k, y + n.getY(i) * k, z + n.getZ(i) * k); }
+  if (!(g instanceof THREE.TorusGeometry)) g.computeVertexNormals();
+  return g;
 }
 
 const balls = new Map<number, THREE.BufferGeometry>();
@@ -104,9 +169,6 @@ function ringPoints(t: Tube, at: number, off: number, from: number, to: number, 
   }
   return out;
 }
-
-const star = (r: number, inner = 0.45): [number, number][] =>
-  Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * TAU + Math.PI / 2, q = i % 2 ? r * inner : r; return [Math.cos(a) * q, Math.sin(a) * q]; });
 
 /**
  * Coloured glow with no white-hot core, so a red nose stays red. Partly covers what is behind it
@@ -150,104 +212,126 @@ function softGlow(at: V3[], color: number, size: number, strength: number, cover
 
 const pw = (v: number, e: number) => Math.sign(v) * Math.abs(v) ** e;
 /** Height of the rim: tall sweeping back, low door, rising dash. k = -1 front .. 1 back. */
-const rim = (k: number) => (k > 0 ? lerp(0.42, 1.5, smooth(0.05, 1, k)) : lerp(0.42, 1.22, smooth(0.3, 1, -k)));
+const rim = (k: number) => (k > 0 ? lerp(0.4, 1.42, smooth(0.05, 1, k)) : lerp(0.4, 1.2, smooth(0.3, 1, -k)));
 /** Lacquered shell as a surface: u goes round the plan (0 = back, .25 = right, .5 = front), v goes up. */
 function hull(u: number, v: number, inset = 0): THREE.Vector3 {
-  const a = u * TAU, x0 = pw(Math.sin(a), 0.62), k = pw(Math.cos(a), 0.62);
-  const belly = 0.7 + 0.36 * Math.sin(Math.min(1, v * 1.35) * Math.PI * 0.5) + 0.07 * v * v;
-  const rake = k > 0 ? 0.55 : 0.75;
-  return new THREE.Vector3(x0 * (1.24 * belly - inset), lerp(-0.62, rim(k), v), k * (1.62 * (0.86 + 0.14 * belly) - inset + rake * v * v * Math.abs(k)));
+  const a = u * TAU, x0 = pw(Math.sin(a), 0.66), k = pw(Math.cos(a), 0.66);
+  const belly = 0.66 + 0.40 * Math.sin(Math.min(1, v * 1.3) * Math.PI * 0.5) + 0.07 * v * v;
+  const rake = k > 0 ? 0.62 : 0.85;
+  return new THREE.Vector3(x0 * (1.2 * belly - inset), lerp(-0.62, rim(k), v), k * (1.6 * (0.84 + 0.16 * belly) - inset + rake * v * v * Math.abs(k)));
 }
+/** Coach lamps sit either side of the dash. */
+const COACH: V3 = [1.12, 1.0, -1.72];
 
 function buildSleigh(): THREE.Group {
-  const b = new Toy(), N = 28;
+  const b = new Craft(), N = 32;
   const row = (v: number, inset = 0) => Array.from({ length: N }, (_, i) => hull(i / N, v, inset));
   const loop = (v: number, out: number) => row(v, -out).map((p) => p.toArray() as V3);
-  // outside: deep berry keel, bright lacquer above with a painted highlight along the shoulder
-  b.mesh(grid([row(0), row(0.24)], true), C.berry, { smooth: true });
-  b.mesh(grid([row(0.24), row(0.5), row(0.72), row(0.86), row(1)], true), (_, y, z) => (y > 0.18 + Math.abs(z) * 0.2 ? 0xf5474c : 0xd42431), { smooth: true, glow: 0.12 });
-  // inside
-  const floor = Array.from({ length: N }, () => new THREE.Vector3(0, -0.2, 0));
-  b.mesh(grid([row(1, 0.07), row(0.3, 0.1), floor], true), 0x7c1b31, { smooth: true });
-  b.wire(loop(1, 0), 0.095, 34, CREAM, { closed: true, glow: 0.2, sides: 4 });
-  b.wire(loop(0.25, 0.02), 0.05, 28, GOLD, { closed: true, glow: 0.18, sides: 3 });
+  // outside: near-black keel, deep red varnish above, darkening towards the bottom as old lacquer does
+  b.mesh(grid([row(0), row(0.12), row(0.26)], true), LACQUER_DARK, { smooth: true, mat: 'gloss' });
+  b.mesh(grid([row(0.26), row(0.42), row(0.58), row(0.74), row(0.88), row(1)], true), (_, y, z) => mix(LACQUER_DARK, LACQUER, 0.3 + smooth(-0.45, 0.1 + Math.abs(z) * 0.25, y)), { smooth: true, mat: 'gloss' });
+  // inside: bare boards and a buttoned bench
+  b.mesh(grid([row(1, 0.05), row(0.62, 0.08), row(0.3, 0.1), Array.from({ length: N }, () => new THREE.Vector3(0, -0.2, 0))], true), 0x3b2217, { smooth: true, mat: 'wood' });
+  b.box(1.86, 0.3, 1.0, 0x23362c, { y: 0.02, z: -0.1, mat: 'cloth' });
+  for (let i = 0; i < 5; i++) b.ball(-0.76 + i * 0.38, 0.72, 0.5, 0.22, 0.56, 0.13, 0x263c30, { mat: 'cloth', w: 6, h: 4 });
+  b.wire([[-0.98, 1.2, 0.52], [-0.5, 1.34, 0.56], [0, 1.38, 0.57], [0.5, 1.34, 0.56], [0.98, 1.2, 0.52]], 0.055, 6, WOODEN, { mat: 'wood', sides: 5 });
+  // rim: a turned wooden rail with a fine brass bead beneath it; more beads frame the side panels
+  b.wire(loop(1, 0), 0.06, 36, WOODEN, { closed: true, sides: 4, mat: 'gloss' });
+  b.wire(loop(0.93, 0.022), 0.022, 30, BRASS, { closed: true, sides: 3, mat: 'metal' });
+  b.wire(loop(0.27, 0.02), 0.03, 24, BRASS, { closed: true, sides: 3, mat: 'metal' });
   // rolled scrolls that finish the dash and the back rest
-  for (const [u, r, w] of [[0.5, 0.21, 1.5], [0, 0.16, 1.62]] as const) {
-    const p = hull(u, 1), dir = u ? -1 : 1;
-    b.mesh(new THREE.CylinderGeometry(r, r, w, 8), 0xe93640, { x: 0, y: p.y + 0.03, z: p.z + dir * 0.17, rz: Math.PI / 2, smooth: false, glow: 0.12 });
-    for (const s of [-1, 1]) {
-      b.torus(r * 0.95, 0.06, GOLD, { x: (s * w) / 2, y: p.y + 0.03, z: p.z + dir * 0.17, ry: Math.PI / 2, segs: 10, sides: 4, glow: 0.2 });
-      b.ball((s * w) / 2, p.y + 0.03, p.z + dir * 0.17, 0.09, 0.09, 0.09, GOLD, { w: 6, h: 4, glow: 0.2 });
-    }
+  for (const [u, r, w] of [[0.5, 0.15, 1.36], [0, 0.12, 1.46]] as const) {
+    const p = hull(u, 1), z = p.z + (u ? -1 : 1) * 0.11;
+    b.mesh(new THREE.CylinderGeometry(r, r, w, 12), LACQUER, { x: 0, y: p.y + 0.02, z, rz: Math.PI / 2, smooth: true, mat: 'gloss' });
+    for (const s of [-1, 1]) b.torus(r * 0.86, 0.026, BRASS, { x: (s * w) / 2, y: p.y + 0.02, z, ry: Math.PI / 2, segs: 10, sides: 3, smooth: true, mat: 'metal' }).ball((s * w) / 2, p.y + 0.02, z, 0.045, 0.045, 0.045, BRASS, { w: 5, h: 3, mat: 'metal' });
   }
-  // golden runners: a long ski that sweeps up into a big curl
+  // runners: bent ash rails shod with worn brass, on turned posts with a cross-bar between each pair
   for (const s of [-1, 1]) {
-    const x = s * 1.12;
-    b.wire([[x, -0.62, 2.72], [x, -0.92, 2.62], [x, -1.2, 2.1], [x, -1.27, 0], [x, -1.25, -1.6], [x, -1.0, -2.55], [x, -0.42, -3.02], [x, 0.22, -2.98],
-      [x, 0.52, -2.6], [x, 0.3, -2.28], [x, 0.0, -2.42], [x, 0.08, -2.62]], 0.1, 30, GOLD, { glow: 0.2, sides: 4 });
-    b.ball(x, -0.6, 2.72, 0.14, 0.14, 0.14, GOLD, { w: 6, h: 4, glow: 0.24 }).ball(x, 0.08, -2.62, 0.13, 0.13, 0.13, GOLD, { w: 6, h: 4, glow: 0.24 });
-    for (const z of [-1.25, 0.1, 1.4]) {
-      b.rod([s * 0.8, -0.5, z], [x, -1.24, z], 0.07, GOLD, { glow: 0.16, sides: 4 });
-      b.ball(s * 0.96, -0.86, z, 0.12, 0.12, 0.12, GOLD, { w: 6, h: 4, glow: 0.2 });
+    const x = s * 1.08, line: V3[] = [[x, -0.98, 2.62], [x, -1.16, 2.2], [x, -1.22, 1.2], [x, -1.22, -1.4], [x, -1.08, -2.3], [x, -0.66, -2.86], [x, -0.1, -2.98], [x, 0.26, -2.76], [x, 0.24, -2.5], [x, 0.06, -2.46]];
+    b.wire(line, 0.066, 18, WOODEN, { sides: 4, mat: 'gloss' });
+    b.wire(line.map(([a, y, z], i): V3 => [a, y - (i < 4 ? 0.075 : i < 6 ? 0.055 : 0), z - (i > 4 && i < 7 ? 0.07 : 0)]), 0.034, 18, BRASS, { sides: 3, mat: 'metal' });
+    b.ball(x, 0.06, -2.46, 0.075, 0.075, 0.075, BRASS, { w: 5, h: 3, mat: 'metal' }).ball(x, -0.97, 2.66, 0.07, 0.07, 0.07, BRASS, { w: 5, h: 3, mat: 'metal' });
+    for (const z of [-1.3, 0.05, 1.4]) {
+      b.wire([[s * 0.74, -0.5, z], [s * 0.98, -0.66, z], [s * 0.9, -0.94, z], [x, -1.2, z]], 0.04, 4, BRASS, { sides: 3, mat: 'metal' });
+      if (s > 0) b.rod([-0.92, -0.92, z], [0.92, -0.92, z], 0.04, WOODEN, { sides: 4, mat: 'wood' });
     }
-    // lone star and scrollwork on the door
-    b.extrude(star(0.27), 0.07, GOLD, { x: s * 1.33, y: 0.03, z: -0.12, ry: Math.PI / 2, glow: 0.24 });
+    // hand-painted panel line and a small brass boss on the door
+    const at = (u: number, v: number): V3 => { const q = hull(s > 0 ? u : 1 - u, v, -0.012); return [q.x, q.y, q.z]; };
+    b.wire([at(0.135, 0.42), at(0.13, 0.72), at(0.19, 0.76), at(0.25, 0.8), at(0.31, 0.76), at(0.37, 0.72), at(0.365, 0.42), at(0.25, 0.38)], 0.013, 14, 0xc49a55, { closed: true, sides: 3, mat: 'metal' });
+    const q = at(0.25, 0.6); b.torus(0.17, 0.018, BRASS, { x: q[0], y: q[1], z: q[2], ry: Math.PI / 2, segs: 12, sides: 3, smooth: true, mat: 'metal' }).ball(q[0], q[1], q[2], 0.03, 0.1, 0.1, BRASS, { w: 6, h: 5, mat: 'metal' });
     for (const d of [-1, 1]) {
-      const c = (z: number, y: number): V3 => [s * 1.31, y, -0.12 + d * z];
-      b.wire([c(0.36, 0.0), c(0.62, 0.17), c(0.92, 0.14), c(0.98, -0.06), c(0.82, -0.12), c(0.76, 0)], 0.04, 10, GOLD, { glow: 0.24, sides: 3 });
+      const c = (dz: number, y: number): V3 => [q[0] - s * 0.012 * dz, q[1] + y, q[2] + d * dz];
+      b.wire([c(0.2, 0), c(0.38, 0.09), c(0.56, 0.05), c(0.58, -0.05), c(0.48, -0.06)], 0.013, 7, BRASS, { sides: 3, mat: 'metal' });
     }
+    // coach lamp on an iron bracket
+    const [cx, cy, cz] = COACH;
+    b.rod([s * (cx - 0.16), cy - 0.3, cz + 0.12], [s * cx, cy - 0.16, cz], 0.022, BLACK, { sides: 4, mat: 'metal' });
+    b.box(0.17, 0.24, 0.17, 0xffb45a, { x: s * cx, y: cy - 0.12, z: cz, glow: 0.8 }).box(0.21, 0.035, 0.21, BRASS, { x: s * cx, y: cy - 0.155, z: cz, mat: 'metal' }).cone(0.17, 0.13, 4, BRASS, { x: s * cx, y: cy + 0.12, z: cz, ry: Math.PI / 4, mat: 'metal' });
+    for (const [i, k] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) b.box(0.022, 0.24, 0.022, BRASS, { x: s * cx + i * 0.09, y: cy - 0.12, z: cz + k * 0.09, mat: 'metal' });
   }
-  // wreath with a gold star on the back panel: the view players see most
-  b.pushR(0, 0.42, hull(0, 0.62).z + 0.07, 0.24, 0, 0);
-  b.torus(0.46, 0.15, (x, y) => ((Math.round(Math.atan2(y, x) * 5) & 1) ? 0x2f9a62 : 0x1f7a4c), { segs: 14, sides: 5, glow: 0.12 });
-  b.extrude(star(0.33), 0.1, GOLD, { z: 0.08, glow: 0.4 });
-  for (const s of [-1, 1]) {
-    b.ball(s * 0.17, -0.42, 0.17, 0.18, 0.12, 0.08, CREAM, { rz: s * 0.45, w: 6, h: 4, glow: 0.2 });
-    b.box(0.1, 0.32, 0.04, CREAM, { x: s * 0.12, y: -0.76, z: 0.15, rz: s * 0.3, glow: 0.2 });
-  }
+  // spruce garland swagged along the rim, with small warm lights in it
+  const G = 40, lay = (i: number) => { const p = hull(i / G, 0.93, -0.055); p.y -= 0.05 + 0.055 * (1 - Math.cos((i / G) * TAU * 10)) * 0.5; return p; };
+  b.mesh(ruffle(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: G }, (_, i) => lay(i)), true), 48, 0.068, 3, true), tufts(0.045, 19)), (x, y, z) => mix(0x14301f, 0x2c5236, 0.5 + tufts(0.6, 9)(x, y, z)), { smooth: true, mat: 'needles', snow: 0.08 });
+  for (let i = 0; i < 26; i++) { const p = lay((i + 0.5) * (G / 26)), o = hull((i + 0.5) / 26, 0.93, -0.12); b.bulb(o.x, p.y, o.z, WARM_BULBS[i % 3], 0.3, 0.35, (i * 0.381) % 1); }
+  // a small wreath with a red ribbon on the back panel: the view players see most
+  b.pushR(0, 0.36, hull(0, 0.62).z + 0.05, 0.22, 0, 0);
+  b.mesh(ruffle(new THREE.TorusGeometry(0.33, 0.1, 5, 18), tufts(0.06, 17)), (x, y, z) => mix(0x14301f, 0x31593b, 0.5 + tufts(0.6, 12)(x, y, z)), { smooth: true, mat: 'needles', snow: 0.12 });
+  for (let i = 0; i < 7; i++) { const a = i * 0.9 + 0.3; b.ball(Math.cos(a) * 0.33, Math.sin(a) * 0.33, 0.1, 0.034, 0.034, 0.034, 0x9c1820, { w: 5, h: 4, mat: 'gloss' }); }
+  for (const s of [-1, 1]) b.ball(s * 0.11, -0.31, 0.13, 0.12, 0.07, 0.05, SUIT, { rz: s * 0.45, w: 6, h: 4, mat: 'cloth' }).box(0.065, 0.3, 0.02, SUIT, { x: s * 0.08, y: -0.63, z: 0.12, rz: s * 0.24, mat: 'cloth' });
   b.pop();
-  // shepherd's crook for the lantern
-  b.wire([[-0.98, 0.6, 1.62], [-1.12, 1.6, 1.78], [-1.16, 2.35, 1.84], [-1.3, 2.66, 1.96], [-1.52, 2.6, 2.1], [-1.56, 2.44, 2.13]], 0.05, 12, GOLD, { glow: 0.18, sides: 4 });
-  // string lights tucked under the piping
-  for (let i = 0; i < N; i++) {
-    const p = hull((i + 0.5) / N, 0.93, -0.1);
-    b.bulb(p.x, p.y, p.z, BULBS[i % BULBS.length], 0.62, 0.55, (i * 0.381) % 1);
+  // wrought-iron crook for the lantern
+  b.wire([[-0.98, 0.5, 1.6], [-1.12, 1.6, 1.78], [-1.16, 2.35, 1.84], [-1.3, 2.62, 1.96], [-1.5, 2.6, 2.09], [-1.56, 2.46, 2.13]], 0.034, 11, BLACK, { sides: 4, mat: 'metal' });
+  // Santa's knees under a heavy wool rug, and his boots on the boards
+  const rug: THREE.Vector3[][] = [];
+  for (let j = 0; j <= 7; j++) {
+    const v = j / 7, y = [0.62, 0.72, 0.84, 0.9, 0.78, 0.5, 0.18, -0.04][j], z = [-0.62, -0.84, -1.04, -1.2, -1.34, -1.41, -1.42, -1.42][j];
+    rug.push(Array.from({ length: 13 }, (_, i) => { const x = (i / 12 - 0.5) * 2, knee = Math.exp(-(((Math.abs(x) - 0.42) / 0.26) ** 2)); return new THREE.Vector3(x * lerp(0.92, 0.84, v), y - Math.max(0, Math.abs(x) - 0.72) * 1.5 + (j < 6 ? (knee - 0.6) * 0.14 : 0) + Math.sin(i * 1.9 + j) * 0.012, z - knee * 0.05 - Math.sin(i * 1.4) * 0.015); }));
   }
-  return b.finish();
+  const plaid = (x: number, y: number, z: number) => { const f = (v: number) => Math.abs(((v % 1) + 1) % 1 - 0.5); const u = (y - z) * 2.2; return f(x * 2.6) < 0.09 || f(u) < 0.09 ? 0x7d1820 : f(x * 2.6 + 0.5) < 0.05 || f(u + 0.5) < 0.05 ? 0xa08a5c : 0x1d3a2a; };
+  b.mesh(flipped(grid(rug, false)), plaid, { smooth: true, mat: 'cloth' });
+  for (const s of [-1, 1]) b.ball(s * 0.34, -0.1, -1.42, 0.14, 0.13, 0.2, BLACK, { mat: 'gloss', w: 6, h: 4 });
+  const g = b.finish();
+  g.add(softGlow([[COACH[0], COACH[1], COACH[2]], [-COACH[0], COACH[1], COACH[2]]], 0xffa64a, 1.5, 0.5, 0.3));
+  return g;
+}
+/** Turn a skin inside out. */
+function flipped(g: THREE.BufferGeometry) {
+  const a = g.index!; for (let i = 0; i < a.count; i += 3) { const t = a.getX(i + 1); a.setX(i + 1, a.getX(i + 2)); a.setX(i + 2, t); }
+  g.computeVertexNormals(); return g;
 }
 
 function buildLantern(): THREE.Group {
-  const b = new Toy();
-  b.cyl(0.13, 0.19, 0.1, 6, GOLD, { y: -0.2, glow: 0.2 }).cyl(0.03, 0.05, 0.12, 5, GOLD, { y: -0.1 });
-  b.cyl(0.15, 0.13, 0.3, 6, 0xffc766, { y: -0.5, glow: 0.8 }).cyl(0.19, 0.17, 0.08, 6, GOLD, { y: -0.58, glow: 0.2 });
+  const b = new Craft(), m = { mat: 'metal' as const };
+  b.torus(0.055, 0.014, BLACK, { y: -0.05, segs: 10, sides: 4, ...m });
+  b.cyl(0.045, 0.06, 0.06, 8, BRASS, { y: -0.14, ...m }).cone(0.17, 0.14, 8, BRASS, { y: -0.27, smooth: true, ...m }).cyl(0.17, 0.17, 0.03, 8, BRASS, { y: -0.29, ...m });
+  b.cyl(0.115, 0.115, 0.28, 8, 0xffb860, { y: -0.57, glow: 0.62 }).cone(0.045, 0.16, 6, 0xfff0c0, { y: -0.52, glow: 1 });
+  for (let i = 0; i < 4; i++) { const a = (i + 0.5) * (TAU / 4); b.rod([Math.cos(a) * 0.14, -0.58, Math.sin(a) * 0.14], [Math.cos(a) * 0.14, -0.28, Math.sin(a) * 0.14], 0.012, BRASS, { sides: 3, ...m }); }
+  b.cyl(0.16, 0.17, 0.06, 8, BRASS, { y: -0.63, ...m });
   const g = b.finish();
-  g.add(softGlow([[0, -0.35, 0]], C.amber, 3.4, 0.75));
+  g.add(softGlow([[0, -0.43, 0]], C.amber, 2.7, 0.8, 0.5));
   return g;
 }
 
 /** Origin at the mouth's base so it can jiggle. */
 function buildSack(): THREE.Group {
-  const b = new Toy();
-  const bag = tube([[0, -0.4, -0.12, 0.55, 0.4], [0, -0.05, -0.1, 0.8, 0.58], [0, 0.45, -0.05, 0.95, 0.72], [0, 0.85, 0, 0.88, 0.7], [0, 1.02, 0, 0.8, 0.62], [0, 1.2, 0, 0.93, 0.76], [0, 1.16, 0, 0.74, 0.58], [0, 0.95, 0, 0.1, 0.1]], 11, [0, 0, 1]);
-  b.tube(bag, (x, y, z) => (y > 1.1 ? 0x43ad78 : Math.sin(Math.atan2(z, x) * 6) > 0 ? SACK : 0x237650), { glow: 0.12 });
-  b.wrap(bag, 3.75, 4.2, 0, TAU, 0.05, GOLD, { glow: 0.24 });
-  b.gift(-0.42, 1.0, 0.18, 0.62, 0.56, 0.56, 0xf0525a, CREAM, 0.12, 0.35, 0.2);
-  b.gift(0.4, 1.0, 0.2, 0.56, 0.7, 0.54, 0x5aa9ee, 0xfff1d6, 0.05, -0.3, -0.22);
-  b.gift(0.02, 1.12, -0.24, 0.64, 0.62, 0.5, 0xffd05c, 0xd8323c, -0.12, 0.1, 0.04);
-  b.gift(0.0, 1.05, 0.46, 0.44, 0.42, 0.38, 0xf59ac0, 0x2f9c95, 0.3, 0.1, -0.06);
-  b.gift(-0.02, 1.62, 0.04, 0.42, 0.34, 0.42, 0xb58cf0, GOLD, 0.05, 0.7, 0.1);
+  const b = new Craft(), HESSIAN = 0x6d5337;
+  const bag = tube([[0, -0.4, -0.12, 0.55, 0.4], [0, -0.1, -0.1, 0.78, 0.56], [0, 0.25, -0.07, 0.9, 0.68], [0, 0.6, -0.03, 0.92, 0.7], [0, 0.86, 0, 0.82, 0.62], [0, 1.0, 0, 0.7, 0.52], [0, 1.16, 0, 0.84, 0.66], [0, 1.12, 0, 0.7, 0.52], [0, 0.95, 0, 0.1, 0.1]], 15, [0, 0, 1]);
+  const crease = (x: number, y: number, z: number) => Math.sin(Math.atan2(z, x) * 9 + Math.sin(y * 3) * 1.2) * 0.035 * (0.35 + smooth(0.3, 1.0, y)) + tufts(0.03, 3.1)(x, y, z);
+  b.tube(bag, (x, y, z) => mix(0x3f2e1f, HESSIAN, 0.55 + crease(x, y, z) * 9), { mat: 'cloth', ruffle: crease });
+  b.wrap(bag, 4.75, 5.15, 0, TAU, 0.035, 0xa58a5a, { mat: 'cloth' });
+  b.gift(-0.4, 0.98, 0.16, 0.56, 0.5, 0.5, 0x7c1c22, 0xc9b184, 0.12, 0.35, 0.2);
+  b.gift(0.38, 0.98, 0.18, 0.5, 0.62, 0.46, 0x7a5d3e, 0x9c1b22, 0.05, -0.3, -0.22);
+  b.gift(0.02, 1.08, -0.22, 0.58, 0.54, 0.44, 0x21452f, 0xd8cdb4, -0.12, 0.1, 0.04);
+  b.gift(0.0, 1.02, 0.44, 0.4, 0.36, 0.34, 0xc3b698, 0x24513a, 0.3, 0.1, -0.06);
+  b.gift(-0.02, 1.56, 0.02, 0.36, 0.28, 0.36, 0x33486a, 0xc9b184, 0.05, 0.7, 0.1);
   // candy cane
-  b.wire([[0.62, 1.0, -0.3], [0.74, 1.62, -0.34], [0.8, 1.98, -0.36], [0.95, 2.12, -0.36], [1.08, 2.0, -0.34], [1.06, 1.86, -0.33]], 0.07, 11,
-    (_, y) => (Math.floor(y * 6.5) & 1 ? 0xff4a50 : 0xfff6ea), { glow: 0.2, sides: 4 });
-  // a teddy peeking out
-  const T = 0xd59a58;
-  b.push(-0.72, 1.42, -0.24, 0.5);
-  b.ball(0, 0.1, 0, 0.26, 0.25, 0.24, T, { glow: 0.12 });
-  for (const s of [-1, 1]) {
-    b.ball(s * 0.2, 0.31, 0, 0.1, 0.1, 0.06, T, { w: 6, h: 4 });
-    b.ball(s * 0.1, 0.16, -0.22, 0.035, 0.04, 0.03, 0x241a28, { w: 5, h: 3, glow: 0 });
-  }
-  b.ball(0, 0.04, -0.21, 0.12, 0.09, 0.09, CREAM, { w: 6, h: 4 });
+  b.wire([[0.62, 1.0, -0.3], [0.72, 1.56, -0.34], [0.77, 1.86, -0.36], [0.88, 1.98, -0.36], [0.99, 1.9, -0.34], [0.98, 1.78, -0.33]], 0.042, 12, (_, y) => (Math.floor(y * 9) & 1 ? 0xa81c24 : 0xe8e0d2), { sides: 5, mat: 'gloss' });
+  // a well-loved teddy peeking out
+  const T = 0x7c5836, f = { mat: 'fur' as const };
+  b.push(-0.7, 1.4, -0.24, 0.5);
+  b.ball(0, 0.1, 0, 0.21, 0.2, 0.19, T, f).ball(0, -0.2, 0.02, 0.2, 0.22, 0.17, T, f);
+  for (const s of [-1, 1]) b.ball(s * 0.155, 0.27, 0, 0.075, 0.075, 0.045, T, { w: 6, h: 4, ...f }).ball(s * 0.075, 0.14, -0.175, 0.02, 0.022, 0.016, BLACK, { w: 5, h: 3, mat: 'gloss' });
+  b.ball(0, 0.05, -0.17, 0.085, 0.065, 0.07, 0xa58763, { w: 6, h: 4, ...f }).ball(0, 0.075, -0.235, 0.025, 0.02, 0.016, BLACK, { w: 5, h: 3 });
   b.pop();
   return b.finish();
 }
@@ -255,137 +339,177 @@ function buildSack(): THREE.Group {
 /* ------------------------------------------------------------------ Santa */
 
 function buildSantaBody(): THREE.Group {
-  const b = new Toy();
-  const coat = tube([[0, -0.35, 0, 0.8, 0.72], [0, 0.05, -0.04, 0.98, 0.94], [0, 0.4, -0.08, 0.99, 0.98], [0, 0.75, -0.03, 0.86, 0.82], [0, 1.08, 0, 0.66, 0.56], [0, 1.28, 0, 0.36, 0.34], [0, 1.32, 0, 0.05, 0.05]], 12, [0, 0, -1]);
-  b.tube(coat, (_, y) => (y < 0 ? SUIT_DARK : SUIT), { glow: 0.13 });
-  b.wrap(coat, 1.45, 1.95, 0, TAU, 0.03, 0x231c2b, { glow: 0.04 });
-  b.wrap(coat, 1.95, 4.4, -0.2, 0.2, 0.06, FUR, { glow: 0.2 });
-  b.wrap(coat, 0, 1.45, -0.2, 0.2, 0.06, FUR, { glow: 0.2 });
-  b.box(0.42, 0.34, 0.08, GOLD, { y: 0.1, z: -1.08, glow: 0.3 }).box(0.22, 0.16, 0.1, 0x231c2b, { y: 0.19, z: -1.09 });
-  // big fluffy collar
-  b.torus(0.5, 0.17, FUR, { y: 1.05, rx: Math.PI / 2, segs: 11, sides: 5, smooth: true, glow: 0.2 });
+  const b = new Craft();
+  // angle 0 faces forward; a big man in a heavy coat, widest at the belt
+  const coat = tube([[0, -0.42, -0.04, 0.74, 0.7], [0, -0.1, -0.07, 0.82, 0.8], [0, 0.2, -0.09, 0.8, 0.82], [0, 0.5, -0.06, 0.77, 0.73], [0, 0.78, 0, 0.72, 0.58], [0, 0.98, 0.02, 0.6, 0.45], [0, 1.14, 0.02, 0.38, 0.33], [0, 1.26, 0, 0.2, 0.2]], 16, [0, 0, -1]);
+  const folds = (x: number, y: number, z: number) => { const a = Math.atan2(x, -z); return y < 0.15 ? Math.sin(a * 11 + y * 2) * 0.024 * smooth(0.2, -0.3, y) : Math.sin(a * 5 + y * 9) * 0.013 + tufts(0.012, 5)(x, y, z); };
+  b.tube(coat, (x, y, z) => mix(SUIT_DARK, SUIT, 0.55 + folds(x, y, z) * 17 + y * 0.25), { mat: 'cloth', ruffle: folds });
+  b.wrap(coat, 1.78, 2.2, 0, TAU, 0.035, BLACK, { mat: 'gloss' });
+  const pelt = { mat: 'fur' as const, ruffle: tufts(0.035, 13) };
+  b.wrap(coat, 2.2, 6, -0.125, 0.125, 0.05, FUR, pelt).wrap(coat, 0, 1.78, -0.125, 0.125, 0.05, FUR, pelt);
+  b.wrap(coat, 0, 0.5, 0, TAU, 0.07, FUR, pelt);
+  // buckle: a plain brass frame
+  for (const s of [-1, 1]) b.box(0.3, 0.05, 0.05, BRASS, { y: 0.14 + s * 0.095, z: -0.965, mat: 'metal' }).box(0.05, 0.24, 0.05, BRASS, { x: s * 0.13, y: 0.045, z: -0.96, mat: 'metal' });
+  b.furRoll(0.36, 0.15, 18, { y: 1.05, z: 0.02, rx: Math.PI / 2 - 0.12, sx: 1.12 });
   return b.finish();
 }
 
-/** Bent arm; origin at the shoulder, mitten reaching forward. side: -1 left, 1 right. */
+/** Bent arm; origin at the shoulder, glove reaching forward. side: -1 left, 1 right. */
 const HAND: V3 = [-0.1, -0.36, -0.98];
 function buildArm(side: number): THREE.Group {
-  const b = new Toy(), s = side;
-  b.tube(tube([[-0.12 * s, 0.12, 0, 0.1, 0.1], [0, 0.02, 0, 0.3, 0.3], [0.2 * s, -0.24, 0.02, 0.31, 0.3], [0.26 * s, -0.42, -0.14, 0.29, 0.29], [0.13 * s, -0.42, -0.5, 0.26, 0.26], [0.03 * s, -0.4, -0.68, 0.25, 0.25]], 8, [0, 0.3, 1]), SUIT, { glow: 0.13 });
-  b.pushR(0.0, -0.39, -0.72, 0, s * 0.45, 0).torus(0.21, 0.11, FUR, { segs: 9, sides: 5, smooth: true, glow: 0.2 }).pop();
-  b.ball(HAND[0] * s, HAND[1], HAND[2], 0.21, 0.2, 0.25, 0x2a2333, { glow: 0.06 });
-  b.ball(HAND[0] * s - 0.16 * s, HAND[1] + 0.1, HAND[2] + 0.02, 0.09, 0.09, 0.13, 0x2a2333, { w: 6, h: 4, glow: 0.06 });
+  const b = new Craft(), s = side;
+  const sleeve = tube([[-0.14 * s, 0.1, 0.02, 0.1, 0.1], [-0.04 * s, 0.06, 0.02, 0.22, 0.22], [0.1 * s, -0.1, 0.03, 0.245, 0.24], [0.19 * s, -0.3, 0.0, 0.225, 0.22], [0.2 * s, -0.42, -0.14, 0.215, 0.205], [0.13 * s, -0.42, -0.4, 0.19, 0.185], [0.04 * s, -0.39, -0.7, 0.175, 0.17]], 10, [0, 0.3, 1]);
+  const folds = (x: number, y: number, z: number) => Math.sin((y - z) * 21 + x * 8) * 0.016 * (0.3 + Math.exp(-(((y + 0.36) / 0.2) ** 2)));
+  b.tube(sleeve, (x, y, z) => mix(SUIT_DARK, SUIT, 0.75 + folds(x, y, z) * 24), { mat: 'cloth', ruffle: folds });
+  b.pushR(0.03 * s, -0.385, -0.74, 0, s * 0.3, 0).furRoll(0.15, 0.085, 14).pop();
+  // leather glove closed round the rein
+  const G = { mat: 'gloss' as const }, [hx, hy, hz] = [HAND[0] * s, HAND[1], HAND[2]];
+  b.ball(hx + 0.02 * s, hy, hz + 0.06, 0.12, 0.105, 0.16, LEATHER, { w: 8, h: 6, ...G });
+  for (let i = 0; i < 4; i++) b.taper([[hx + (0.1 - i * 0.062) * s, hy + 0.05, hz - 0.02, 0.036], [hx + (0.1 - i * 0.064) * s, hy + 0.03, hz - 0.12, 0.04], [hx + (0.1 - i * 0.066) * s, hy - 0.07, hz - 0.1, 0.032]], 4, LEATHER, G);
+  b.taper([[hx - 0.09 * s, hy + 0.03, hz + 0.07, 0.04], [hx - 0.13 * s, hy + 0.07, hz - 0.02, 0.042], [hx - 0.08 * s, hy + 0.08, hz - 0.1, 0.03]], 5, LEATHER, G);
   return b.finish();
+}
+
+/** Hair or beard hanging in locks round the head: a = angle from the front, v = root..tip. */
+function locks(b: Craft, from: number, to: number, na: number, nv: number, at: (a: number, v: number, out: THREE.Vector3) => void, freq: number, depth: number) {
+  const rows: THREE.Vector3[][] = [], tone = new Map<string, number>(), key = (x: number, y: number, z: number) => `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+  for (let i = 0; i <= nv; i++) rows.push(Array.from({ length: na + 1 }, (_, j) => {
+    const a = lerp(from, to, j / na), v = i / nv, q = new THREE.Vector3(), wave = Math.sin(a * freq + Math.sin(v * 5 + a * 2) * 0.9) * 0.65 + Math.sin(a * freq * 1.9 + v * 6 + 1) * 0.35;
+    at(a, v, q);
+    q.x *= 1 + wave * depth; q.z *= 1 + wave * depth * 0.8;
+    q.y += Math.cos(a * freq) * 0.05 * smooth(0.55, 1, v);
+    tone.set(key(q.x, q.y, q.z), wave); return q;
+  }));
+  b.mesh(grid(rows, false), (x, y, z) => mix(HAIR_SHADE, HAIR, 0.68 + (tone.get(key(x, y, z)) ?? 0) * 0.42), { smooth: true, mat: 'fur' });
 }
 
 /** Origin at the neck. */
 function buildSantaHead(): THREE.Group {
-  const b = new Toy();
-  b.ball(0, 0.46, 0, 0.5, 0.5, 0.48, SKIN, { w: 10, h: 6, glow: 0.3 });
-  b.ball(0, 0.4, 0.12, 0.53, 0.44, 0.42, HAIR, { w: 9, h: 6, glow: 0.14 }); // hair, curling out under the hat
-  for (const a of [-1.15, -0.4, 0.4, 1.15]) b.ball(Math.sin(a) * 0.43, 0.2, 0.12 + Math.cos(a) * 0.36, 0.2, 0.19, 0.16, HAIR, { w: 6, h: 4, glow: 0.14 });
-  // beard: one generous mass with curls along the edge
-  b.ball(0, 0.1, -0.3, 0.5, 0.42, 0.34, FUR, { w: 9, h: 6, glow: 0.22 });
-  b.ball(0, -0.2, -0.42, 0.3, 0.36, 0.24, FUR, { glow: 0.18 });
+  const b = new Craft(), hair = { mat: 'fur' as const };
+  // a weathered, kindly face
+  b.ball(0, 0.35, 0, 0.27, 0.33, 0.29, (x, y, z) => mix(SKIN, RUDDY, smooth(0.62, 0.1, Math.hypot((Math.abs(x) - 0.55) * 1.3, y + 0.05, (z + 0.75) * 1.2)) * 0.7), { w: 10, h: 7 });
   for (const s of [-1, 1]) {
-    b.ball(s * 0.27, -0.1, -0.36, 0.22, 0.26, 0.22, FUR, { w: 7, h: 5, glow: 0.18 });
-    b.ball(s * 0.47, 0.22, -0.12, 0.14, 0.26, 0.2, FUR, { w: 6, h: 5, glow: 0.18 });
-    b.ball(s * 0.17, 0.29, -0.56, 0.21, 0.1, 0.12, 0xffffff, { w: 7, h: 5, rz: s * -0.28, glow: 0.24 }); // moustache
-    b.ball(s * 0.29, 0.42, -0.4, 0.13, 0.1, 0.08, 0xf07f78, { w: 6, h: 4, glow: 0.32 }); // cheeks
-    b.ball(s * 0.17, 0.56, -0.45, 0.05, 0.065, 0.04, 0x231a2a, { w: 6, h: 4, glow: 0 });
-    b.ball(s * 0.18, 0.68, -0.45, 0.12, 0.045, 0.06, 0xffffff, { w: 6, h: 4, rz: s * 0.2, glow: 0.2 }); // brows
+    b.ball(s * 0.135, 0.335, -0.205, 0.085, 0.06, 0.075, mix(SKIN, RUDDY, 0.55), { w: 7, h: 5 });
+    b.ball(s * 0.1, 0.432, -0.25, 0.046, 0.03, 0.03, 0xa87258, { w: 6, h: 4 }).ball(s * 0.1, 0.43, -0.268, 0.024, 0.021, 0.018, 0x1a1210, { w: 5, h: 4, mat: 'gloss' });
+    b.taper([[s * 0.03, 0.475, -0.285, 0.018], [s * 0.1, 0.5, -0.285, 0.034], [s * 0.19, 0.47, -0.235, 0.012]], 5, HAIR, hair);
+    // moustache, sweeping out over the beard
+    b.taper([[s * 0.0, 0.3, -0.315, 0.03], [s * 0.07, 0.275, -0.345, 0.056], [s * 0.17, 0.215, -0.33, 0.05], [s * 0.26, 0.15, -0.28, 0.03], [s * 0.31, 0.14, -0.23, 0.006]], 6, HAIR, hair);
   }
-  b.ball(0, 0.42, -0.58, 0.13, 0.12, 0.13, 0xf2645c, { w: 7, h: 5, glow: 0.4 });
-  b.torus(0.5, 0.16, FUR, { y: 0.71, z: 0.05, rx: Math.PI / 2 + 0.26, segs: 12, sides: 5, smooth: true, glow: 0.22 });
-  b.tube(tube([[0, 0.68, 0.06, 0.53, 0.53], [0, 0.98, 0.1, 0.49, 0.49], [0, 1.24, 0.14, 0.36, 0.36], [0, 1.34, 0.16, 0.1, 0.1]], 10, [0, 0, 1]), SUIT, { glow: 0.13 });
+  b.taper([[0, 0.46, -0.27, 0.026], [0, 0.39, -0.315, 0.036], [0, 0.345, -0.335, 0.05], [0, 0.32, -0.32, 0.03]], 8, mix(SKIN, RUDDY, 0.6));
+  b.ball(0, 0.232, -0.3, 0.06, 0.02, 0.03, 0x7c3a34, { w: 6, h: 4 });
+  // full beard resting on his chest, and white hair to the collar
+  const W = 1.85;
+  locks(b, -W, W, 24, 6, (a, v, q) => {
+    const k = Math.abs(a) / W, top = 0.235 + 0.24 * k * k, len = 0.92 * (1 - 0.62 * k ** 1.6);
+    const rx = 0.3 + 0.12 * Math.sin(Math.PI * v * 0.85) - 0.31 * v ** 2.4, rz = 0.24 + 0.1 * Math.sin(Math.PI * v) - 0.19 * v ** 2.4;
+    q.set(Math.sin(a) * rx, top - v * len, -0.06 - 0.27 * v * (1 - k * 0.7) - Math.cos(a) * rz);
+  }, 8.5, 0.065);
+  locks(b, W - 0.35, TAU - W + 0.35, 14, 4, (a, v, q) => { const r = 0.29 + 0.07 * Math.sin(v * 2.2); q.set(Math.sin(a) * r, 0.58 - v * (0.46 + 0.06 * Math.sin(a * 5)), 0.02 - Math.cos(a) * (r + 0.03 * v)); }, 9, 0.05);
+  b.furRoll(0.285, 0.088, 16, { y: 0.565, z: 0.015, rx: Math.PI / 2 + 0.2, sy: 1.06 });
+  const crown = (x: number, y: number, z: number) => tufts(0.016, 7)(x, y, z);
+  b.tube(tube([[0, 0.55, 0.01, 0.3, 0.31], [0, 0.7, 0.03, 0.285, 0.295], [0, 0.83, 0.06, 0.24, 0.25], [0, 0.9, 0.08, 0.15, 0.16], [0, 0.92, 0.09, 0.02, 0.02]], 12, [0, 0, 1]), (x, y, z) => mix(SUIT_DARK, SUIT, 0.75 + crown(x, y, z) * 20), { mat: 'cloth', ruffle: crown });
   return b.finish();
 }
 function buildHat(tip: boolean): THREE.Group {
-  const b = new Toy();
+  const b = new Craft(), cloth = { mat: 'cloth' as const, ruffle: (x: number, y: number, z: number) => Math.sin(y * 24 + x * 6) * 0.012 + tufts(0.01, 8)(x, y, z) };
   if (tip) {
-    b.tube(tube([[0, -0.1, 0, 0.12, 0.12], [0, 0, 0, 0.23, 0.23], [0, 0.42, 0, 0.12, 0.12]], 8, [0, 0, 1]), SUIT, { glow: 0.13 });
-    b.mesh(new THREE.IcosahedronGeometry(0.25, 1), 0xffffff, { y: 0.55, smooth: true, glow: 0.3 });
-  } else b.tube(tube([[0, -0.16, 0, 0.2, 0.2], [0, 0, 0, 0.35, 0.35], [0, 0.44, 0, 0.23, 0.23], [0, 0.54, 0, 0.1, 0.1]], 9, [0, 0, 1]), SUIT, { glow: 0.13 });
+    b.tube(tube([[0, -0.08, 0, 0.12, 0.12], [0, 0, 0, 0.165, 0.165], [0, 0.18, 0, 0.12, 0.12], [0, 0.36, 0, 0.075, 0.075], [0, 0.42, 0, 0.04, 0.04]], 10, [0, 0, 1]), SUIT, cloth);
+    b.mesh(ruffle(new THREE.SphereGeometry(0.105, 10, 8), tufts(0.022, 31)), FUR, { y: 0.45, smooth: true, mat: 'fur' });
+  } else b.tube(tube([[0, -0.14, 0, 0.18, 0.18], [0, 0, 0, 0.245, 0.245], [0, 0.18, 0, 0.21, 0.21], [0, 0.34, 0, 0.165, 0.165], [0, 0.42, 0, 0.08, 0.08]], 12, [0, 0, 1]), SUIT, cloth);
   return b.finish();
 }
 
 /* ------------------------------------------------------------------ reindeer */
 
-interface DeerSpec { coat: number; cloth: number; trim: number; row: number; side: number; phase: number; antler: number; rudolph?: boolean }
+interface DeerSpec { coat: number; ribbon: number; row: number; side: number; phase: number; antler: number; rudolph?: boolean }
 const TEAM: DeerSpec[] = [
-  { coat: COAT, cloth: 0x2f9e6a, trim: CREAM, row: 0, side: -1, phase: 0, antler: 1 },
-  { coat: 0xa9663f, cloth: 0x4a90e8, trim: CREAM, row: 0, side: 1, phase: 1.7, antler: 1.08 },
-  { coat: 0xcb8a55, cloth: 0xffb733, trim: 0xd8323c, row: 1, side: -1, phase: 3.1, antler: 0.94 },
-  { coat: 0xb67044, cloth: 0xf0709f, trim: CREAM, row: 1, side: 1, phase: 4.7, antler: 1 },
-  { coat: 0xcc8048, cloth: 0xe0303a, trim: GOLD, row: 2, side: 0, phase: 2.2, antler: 0.92, rudolph: true },
+  { coat: COAT, ribbon: 0x1f4a33, row: 0, side: -1, phase: 0, antler: 0.92 },
+  { coat: 0x846f5e, ribbon: 0x8a1a22, row: 0, side: 1, phase: 1.7, antler: 0.98 },
+  { coat: 0xa88d70, ribbon: 0x8a1a22, row: 1, side: -1, phase: 3.1, antler: 0.86 },
+  { coat: 0x8d7868, ribbon: 0x1f4a33, row: 1, side: 1, phase: 4.7, antler: 0.94 },
+  { coat: 0xa27e5c, ribbon: 0x8a1a22, row: 2, side: 0, phase: 2.2, antler: 0.88, rudolph: true },
 ];
-const DEER_SCALE = 1.14;
-const BODY = tube([[0, 0.14, 1.06, 0.06, 0.06], [0, 0.12, 0.98, 0.3, 0.3], [0, 0.07, 0.68, 0.46, 0.46], [0, 0.0, 0.2, 0.44, 0.45], [0, 0.0, -0.3, 0.47, 0.51], [0, 0.08, -0.72, 0.41, 0.48], [0, 0.2, -0.98, 0.24, 0.3], [0, 0.24, -1.05, 0.05, 0.05]], 9);
+const DEER_SCALE = 1.2;
+const BODY = tube([[0, 0.17, 1.08, 0.05, 0.05], [0, 0.16, 1.01, 0.2, 0.22], [0, 0.12, 0.78, 0.31, 0.37], [0, 0.06, 0.38, 0.33, 0.37], [0, 0.0, -0.05, 0.36, 0.42], [0, 0.0, -0.45, 0.36, 0.47], [0, 0.08, -0.78, 0.28, 0.42], [0, 0.18, -1.0, 0.12, 0.2], [0, 0.2, -1.05, 0.03, 0.03]], 10);
+/** Winter coat: dark saddle, greyer flanks, pale belly, chest and rump. */
+const hide = (coat: number) => (x: number, y: number, z: number) => {
+  const n = tufts(0.12, 6)(x, y, z);
+  const c = mix(coat, COAT_DARK, smooth(0.2, 0.46, y + n * 0.6) * 0.75);
+  return mix(c, PALE, Math.max(smooth(-0.14, -0.36, y + n), smooth(0.86, 1.0, z + n * 0.5), smooth(-0.72, -0.98, z + n) * 0.8) * 0.9);
+};
+const BELLS = { mat: 'metal' as const };
 
 function buildDeerBody(d: DeerSpec): THREE.Group {
-  const b = new Toy();
-  b.tube(BODY, (_, y, z) => (y < -0.22 || z > 0.97 ? CREAM : y > 0.4 ? COAT_DARK : d.coat), { glow: 0.2 });
-  // white flag of a tail
-  b.ball(0, 0.4, 1.12, 0.15, 0.26, 0.13, 0xfff4e0, { w: 6, h: 4, rx: 0.5, glow: 0.2 });
-  // festive saddle cloth, trimmed, then the harness over it
-  b.wrap(BODY, 2.15, 3.85, -1.75, 1.75, 0.045, d.trim, { glow: 0.2 });
-  b.wrap(BODY, 2.3, 3.7, -1.62, 1.62, 0.065, d.cloth, { glow: 0.24 });
-  b.wrap(BODY, 4.05, 4.3, 0, TAU, 0.05, 0xc4242f, { glow: 0.24 });
-  b.wrap(BODY, 5.05, 5.3, 0, TAU, 0.07, 0xc4242f, { glow: 0.24 });
-  for (let i = -2; i <= 2; i++) {
-    const p = ringPoints(BODY, 4.2, 0.1, i * 0.62, i * 0.62 + 0.1, 1)[0];
-    b.mesh(new THREE.IcosahedronGeometry(0.095, 0), 0xffd25e, { x: p.x, y: p.y, z: p.z, glow: 0.42 });
-  }
+  const b = new Craft();
+  b.tube(BODY, hide(d.coat), { mat: 'fur', ruffle: tufts(0.018, 7) });
+  b.taper([[0, 0.34, 0.98, 0.05], [0, 0.32, 1.12, 0.075], [0, 0.18, 1.2, 0.045], [0, 0.08, 1.2, 0.008]], 6, 0xd4cab8, { mat: 'fur' });
+  // leather harness: breast collar, girth, breeching and a strap along the spine, with small brass bells
+  const L = { mat: 'gloss' as const };
+  b.wrap(BODY, 4.55, 4.75, 0, TAU, 0.022, LEATHER, L).wrap(BODY, 6.05, 6.3, 0, TAU, 0.03, LEATHER, L).wrap(BODY, 1.6, 1.72, -2.1, 2.1, 0.022, LEATHER, L);
+  b.wrap(BODY, 1.6, 6.2, -0.07, 0.07, 0.026, LEATHER, L);
+  b.wrap(BODY, 4.25, 5.05, -0.75, 0.75, 0.03, 0x4c1a18, { mat: 'cloth' }); // small wool pad under the girth
+  for (const s of [-1, 1]) b.wrap(BODY, 1.65, 6.1, s * 1.35 - 0.05, s * 1.35 + 0.05, 0.024, LEATHER, L);
+  for (let i = -2; i <= 2; i++) { const p = ringPoints(BODY, 6.18, 0.06, i * 0.5, i * 0.5 + 0.1, 1)[0]; b.ball(p.x, p.y, p.z, 0.047, 0.047, 0.047, 0xc18e42, { w: 5, h: 2, ...BELLS }); }
+  for (const r of [2.4, 3.2, 4.0]) { const p = ringPoints(BODY, r, 0.05, 0, 0.1, 1)[0]; b.ball(p.x, p.y, p.z, 0.043, 0.043, 0.043, 0xc18e42, { w: 5, h: 2, ...BELLS }); }
   return b.finish();
 }
 
 /** Neck, head and antlers. Origin at the base of the neck. */
 function buildDeerHead(d: DeerSpec): THREE.Group {
-  const b = new Toy(), R = !!d.rudolph;
-  b.tube(tube([[0, -0.22, 0.16, 0.3, 0.3], [0, 0.08, -0.02, 0.29, 0.31], [0, 0.45, -0.24, 0.23, 0.25], [0, 0.72, -0.36, 0.2, 0.2]], 8, [0, 0.4, 1]), (_, y, z) => (z < -0.2 - y * 0.35 ? CREAM : d.coat), { glow: 0.2 });
-  // chunky knitted scarf
-  b.torus(0.31, 0.13, d.cloth, { y: 0.17, z: -0.07, rx: Math.PI / 2 + 0.5, segs: 9, sides: 4, smooth: true, glow: 0.18 });
-  b.push(0, 0.86, -0.42);
-  b.tube(tube([[0, 0.04, 0.38, 0.08, 0.08], [0, 0.04, 0.28, 0.27, 0.27], [0, 0.05, 0.02, 0.36, 0.35], [0, -0.02, -0.28, 0.28, 0.26], [0, -0.09, -0.52, 0.24, 0.2], [0, -0.09, -0.7, 0.18, 0.15], [0, -0.09, -0.76, 0.05, 0.05]], 9), (_, y, z) => (z < -0.45 || y < -0.17 ? CREAM : y > 0.34 ? COAT_DARK : d.coat), { glow: 0.2 });
-  if (R) b.ball(0, 0.03, -0.82, 0.2, 0.19, 0.19, 0xff2a22, { w: 9, h: 7, glow: 0.95 });
-  else b.ball(0, 0.0, -0.76, 0.12, 0.09, 0.08, 0x2a1c26, { w: 6, h: 4, glow: 0.02 });
+  const b = new Craft(), R = !!d.rudolph, fur = { mat: 'fur' as const }, L = { mat: 'gloss' as const };
+  const neck = tube([[0, -0.26, 0.2, 0.24, 0.36], [0, 0.02, 0.0, 0.215, 0.33], [0, 0.32, -0.2, 0.17, 0.26], [0, 0.58, -0.36, 0.14, 0.19], [0, 0.76, -0.45, 0.13, 0.15]], 8, [0, 0.4, 1]);
+  b.tube(neck, (x, y, z) => mix(mix(d.coat, PALE, 0.35), PALE, smooth(-0.02, -0.26, z + y * 0.62 + tufts(0.05, 9)(x, y, z))), fur);
+  // the shaggy pale mane that hangs under a reindeer's throat
+  b.tube(tube([[0, 0.56, -0.5, 0.04, 0.04], [0, 0.36, -0.45, 0.095, 0.1], [0, 0.08, -0.32, 0.14, 0.15], [0, -0.2, -0.2, 0.13, 0.15], [0, -0.42, -0.16, 0.03, 0.03]], 7, [0, 0.4, 1]), (x, y, z) => mix(0x8f8373, 0xcfc4b2, 0.6 + tufts(0.5, 14)(x, y, z)), { ...fur, ruffle: tufts(0.04, 15) });
+  b.wrap(neck, 1.35, 1.6, 0, TAU, 0.024, LEATHER, L);
+  for (let i = -2; i <= 2; i++) { const p = ringPoints(neck, 1.48, 0.055, Math.PI + i * 0.45, Math.PI + i * 0.45 + 0.1, 1)[0]; b.ball(p.x, p.y, p.z, 0.043, 0.043, 0.043, 0xc18e42, { w: 5, h: 2, ...BELLS }); }
+
+  b.pushR(0, 0.8, -0.46, -0.3, 0, 0);
+  const skull = tube([[0, 0.0, 0.22, 0.05, 0.05], [0, 0.02, 0.13, 0.135, 0.15], [0, 0.03, -0.04, 0.16, 0.175], [0, 0.01, -0.2, 0.142, 0.158], [0, -0.03, -0.4, 0.103, 0.12], [0, -0.05, -0.58, 0.088, 0.093], [0, -0.055, -0.72, 0.09, 0.083], [0, -0.055, -0.8, 0.066, 0.058], [0, -0.055, -0.83, 0.01, 0.01]], 8);
+  b.tube(skull, (x, y, z) => mix(mix(d.coat, COAT_DARK, smooth(0.02, 0.16, y) * 0.6 + smooth(0, -0.5, z) * 0.35), PALE, Math.max(smooth(-0.6, -0.68, z), smooth(-0.04, -0.13, y) * 0.8)), fur);
+  if (R) b.ball(0, -0.015, -0.815, 0.092, 0.084, 0.08, 0xff2a1c, { w: 8, h: 6, glow: 0.58 });
+  else b.ball(0, -0.02, -0.8, 0.062, 0.05, 0.045, 0x1b1516, { w: 7, h: 5, ...L });
+  // bridle
+  b.wrap(skull, 4.2, 4.45, 0, TAU, 0.014, LEATHER, L);
   for (const s of [-1, 1]) {
-    b.ball(s * 0.27, 0.1, -0.24, 0.07, 0.1, 0.08, 0x1d1420, { w: 6, h: 5, glow: 0 });
-    b.ball(s * 0.32, 0.15, -0.28, 0.028, 0.03, 0.028, 0xffffff, { w: 4, h: 3, glow: 0.6 });
+    b.rod([s * 0.155, -0.02, -0.1], [s * 0.112, -0.05, -0.44], 0.014, LEATHER, { sides: 3 });
+    b.ball(s * 0.137, 0.07, -0.17, 0.026, 0.032, 0.036, 0x120c0a, { w: 5, h: 3, ...L });
+    b.ball(s * 0.12, 0.112, -0.16, 0.04, 0.02, 0.06, mix(d.coat, COAT_DARK, 0.7), { w: 5, h: 3, ...fur });
     // ears
-    b.pushR(s * 0.27, 0.22, 0.16, 0, s * -0.35, s * -1.05);
-    b.ball(0, 0.2, 0, 0.11, 0.26, 0.06, d.coat, { w: 6, h: 4 }).ball(0, 0.2, -0.035, 0.07, 0.19, 0.045, 0xf6b9a0, { w: 5, h: 3 });
+    b.pushR(s * 0.12, 0.1, 0.12, 0.5, s * -0.45, s * -1.15);
+    b.ball(0, 0.15, 0, 0.055, 0.17, 0.03, d.coat, { w: 4, h: 4, ...fur }).ball(0, 0.15, -0.016, 0.034, 0.125, 0.022, PALE, { w: 4, h: 3 });
     b.pop();
-    // antlers: one strong beam, three tines
-    const a = d.antler, q = (x: number, y: number, z: number): V3 => [s * (0.13 + x * a), 0.3 + y * a, 0.06 + z * a];
-    const o = { sides: 4, glow: 0.3 };
-    b.rod(q(0, -0.05, 0), q(0.24, 0.36, 0.2), 0.08, ANTLER, { ...o, r2: 0.066 }).rod(q(0.23, 0.34, 0.2), q(0.44, 0.74, 0.12), 0.068, ANTLER, { ...o, r2: 0.052 });
-    b.rod(q(0.43, 0.72, 0.12), q(0.4, 1.08, -0.1), 0.054, ANTLER, { ...o, r2: 0.025 });
-    b.rod(q(0.12, 0.16, 0.1), q(0.18, 0.42, -0.2), 0.055, ANTLER, { ...o, r2: 0.025 }).rod(q(0.24, 0.36, 0.2), q(0.58, 0.46, 0.24), 0.055, ANTLER, { ...o, r2: 0.025 });
-    b.rod(q(0.43, 0.7, 0.12), q(0.72, 0.92, 0.2), 0.05, ANTLER, { ...o, r2: 0.022 });
-    if (R) for (const [i, k] of ([[0.24, 0.4, 0.2], [0.58, 0.5, 0.24], [0.44, 0.76, 0.12], [0.72, 0.95, 0.2], [0.4, 1.1, -0.1]] as V3[]).entries()) {
-      const p = q(...k); b.bulb(p[0], p[1], p[2], WARM_BULBS[i % 3], 0.42, 0.5, (i * 0.31 + s) % 1);
-    }
+    // antlers: the beam sweeps back and out, then up and forward, tines leaving its front edge
+    const a = d.antler, k = s < 0 ? 1 : 0.94, horn = (_x: number, y: number) => mix(HORN, HORN_TIP, smooth(0.25, 1.45 * a, y));
+    const tine = (sides: number, ...pts: [number, number, number, number][]) => b.taper(pts.map(([x, y, z, r]) => [s * (0.065 + x * a), 0.14 + y * a * k, -0.02 + z * a, r]), sides, horn);
+    tine(4, [0, -0.02, 0, 0.05], [0.1, 0.17, 0.17, 0.047], [0.27, 0.44, 0.35, 0.043], [0.42, 0.78, 0.36, 0.039], [0.48, 1.08, 0.18, 0.033], [0.45, 1.3, -0.06, 0.026], [0.4, 1.4, -0.24, 0.006]);
+    tine(3, [0.03, 0.06, 0.05, 0.036], [0.03, 0.2, -0.16, 0.036], [0.0, 0.32, -0.34, 0.03], [-0.03, 0.42, -0.42, 0.006]);
+    tine(3, [0.02, 0.22, -0.2, 0.026], [0.07, 0.26, -0.36, 0.022], [0.1, 0.34, -0.45, 0.005]);
+    tine(3, [0.2, 0.34, 0.28, 0.04], [0.25, 0.52, 0.08, 0.034], [0.25, 0.7, -0.08, 0.026], [0.2, 0.82, -0.14, 0.006]);
+    tine(3, [0.38, 0.68, 0.36, 0.036], [0.5, 0.84, 0.46, 0.028], [0.54, 1.0, 0.5, 0.006]);
+    tine(3, [0.46, 0.98, 0.26, 0.034], [0.62, 1.18, 0.24, 0.026], [0.68, 1.36, 0.18, 0.006]);
+    tine(3, [0.48, 1.16, 0.12, 0.03], [0.54, 1.36, 0.06, 0.022], [0.54, 1.52, -0.02, 0.006]);
   }
+  const nose = b.toWorld(0, -0.01, -0.84);
   b.pop();
   const g = b.finish();
-  if (R) g.add(softGlow([[0, 0.89, -0.85]], 0xff1c0a, 4.8, 1.1));
+  if (R) { g.add(softGlow([[nose.x, nose.y, nose.z]], 0xff2a08, 1.35, 0.8, 0.8)); g.userData.nose = nose; }
   return g;
 }
 
 /** Leg segments hang down -y from their joint. */
 function legGeo(front: boolean, lower: boolean): THREE.BufferGeometry {
-  const b = new Toy();
+  const b = new Craft(), fur = { mat: 'fur' as const }, SHANK = 0x6a5645;
   if (lower) {
-    b.tube(tube([[0, 0.07, 0, 0.03, 0.03], [0, 0, 0, 0.105, 0.115], [0, -0.32, 0, 0.075, 0.08], [0, -0.5, 0, 0.085, 0.09]], 5, [0, 0, 1]), (_, y) => (y < -0.25 ? CREAM : COAT_DARK), { glow: 0.2 });
-    b.cyl(0.09, 0.125, 0.17, 5, 0x35232c, { y: -0.66, glow: 0.05 });
+    b.tube(tube([[0, 0.06, 0, 0.03, 0.03], [0, 0, 0.005, 0.068, 0.078], [0, -0.12, 0, 0.05, 0.056], [0, -0.42, 0, 0.04, 0.045], [0, -0.54, -0.01, 0.054, 0.062], [0, -0.62, -0.03, 0.048, 0.055]].map((r) => r as Ring), 5, [0, 0, 1]), (_, y) => mix(SHANK, 0xc4b8a6, smooth(-0.42, -0.52, y)), fur);
+    b.cyl(0.048, 0.078, 0.12, 5, 0x1d1613, { y: -0.72, z: -0.045, rx: 0.2, smooth: true });
   } else {
-    const w = front ? 0.16 : 0.21;
-    b.tube(tube([[0, 0.2, 0, 0.05, 0.05], [0, 0.06, 0, w, w * 1.15], [0, -0.25, 0, w * 0.8, w * 0.9], [0, -0.54, 0, 0.1, 0.11], [0, -0.6, 0, 0.03, 0.03]], 5, [0, 0, 1]), COAT, { glow: 0.2 });
+    const w = front ? 0.12 : 0.185, z = front ? 0 : 0.05;
+    b.tube(tube([[0, 0.24, z, 0.05, 0.05], [0, 0.1, z, w, w * 1.3], [0, -0.14, z * 0.6, w * 0.82, w * 1.05], [0, -0.36, 0, 0.082, 0.1], [0, -0.56, 0, 0.066, 0.075], [0, -0.64, 0, 0.02, 0.02]], 5, [0, 0, 1]), (_, y) => mix(COAT, SHANK, smooth(-0.05, -0.5, y)), fur);
   }
   return (b.finish().children[0] as THREE.Mesh).geometry;
 }
-const KNEE = -0.54;
+const KNEE = -0.6;
 
 /* ------------------------------------------------------------------ motion helpers */
 
@@ -398,7 +522,7 @@ class Spring {
 
 const GAP = [4.95, 3.05, 3.0]; // sleigh -> pair -> pair -> Rudolph
 const PAIR_X = 1.2;
-const SANTA = 1.2;
+const SANTA = 1.32;
 const REIN_SEGS = 5, TRACE_SEGS = 3;
 /** 2 reins x 3 spans, 1 centre trace x 3 spans, 2 swingletrees x 2 halves. */
 const ROPE_COUNT = 6 * REIN_SEGS + 3 * TRACE_SEGS + 4;
@@ -427,12 +551,12 @@ export class Sleigh {
   private santa = new THREE.Group(); private head = buildSantaHead();
   private hat1 = buildHat(false); private hat2 = buildHat(true);
   private armL = buildArm(-1); private armR = buildArm(1);
-  private present: THREE.Group;
+  private present: THREE.Group; private nose = new THREE.Vector3();
   private deer: { spec: DeerSpec; root: THREE.Group; head: THREE.Group }[] = [];
   private legs: THREE.InstancedMesh[]; // front upper, front lower, hind upper, hind lower
   private scarves: THREE.InstancedMesh; private ropes: THREE.InstancedMesh; private bells: THREE.Points;
-  /** Faint golden backlight that lifts the team off busy streets. */
-  private aura = softGlow([[0, 0.7, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], 0xffa64a, 11, 0.37, 0.7, 2.2);
+  /** A breath of dark mist behind the team that quietens busy streets, so sleigh and antlers stay legible. */
+  private aura = softGlow([[0, 0.7, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], 0x24355c, 13, 0.10, 0.82, 3.2);
 
   private bend = [0, 0, 0]; private slope = [0, 0, 0];
   private rowX = [0, 0, 0]; private rowY = [0, 0, 0]; private rowZ = [0, 0, 0]; private rowA = [0, 0, 0]; private rowP = [0, 0, 0];
@@ -453,13 +577,13 @@ export class Sleigh {
     santa.position.set(0, 0.55, -0.42); santa.scale.setScalar(SANTA);
     santa.add(buildSantaBody(), this.head, this.armL, this.armR);
     this.head.position.set(0, 1.2, -0.04);
-    this.head.add(this.hat1); this.hat1.position.set(0, 1.16, 0.1);
-    this.hat1.add(this.hat2); this.hat2.position.set(0, 0.42, 0);
-    this.armL.position.set(-0.68, 0.92, -0.04); this.armR.position.set(0.68, 0.92, -0.04);
+    this.head.add(this.hat1); this.hat1.position.set(0, 0.8, 0.05);
+    this.hat1.add(this.hat2); this.hat2.position.set(0, 0.34, 0);
+    this.armL.position.set(-0.58, 0.82, 0); this.armR.position.set(0.58, 0.82, 0);
     this.head.rotation.order = 'YXZ'; this.armL.rotation.order = this.armR.rotation.order = 'ZYX';
 
-    const g = new Toy();
-    g.gift(0, -0.3, 0, 0.62, 0.6, 0.62, 0xffd05c, 0xd8323c);
+    const g = new Craft();
+    g.gift(0, -0.28, 0, 0.56, 0.54, 0.56, 0x8a1a22, 0xd8c79c);
     this.present = g.finish(); this.present.visible = false;
     (this.aura.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
     group.add(ride, this.present, this.aura);
@@ -467,30 +591,31 @@ export class Sleigh {
     for (const spec of TEAM) {
       const root = new THREE.Group(), head = buildDeerHead(spec);
       root.rotation.order = 'YXZ'; root.scale.setScalar(DEER_SCALE);
-      head.position.set(0, 0.3, -0.72);
+      head.position.set(0, 0.26, -0.78);
       root.add(buildDeerBody(spec), head); group.add(root);
+      if (head.userData.nose) this.nose.copy(head.userData.nose as THREE.Vector3);
       this.deer.push({ spec, root, head });
     }
 
     const inst = (geo: THREE.BufferGeometry, n: number) => {
-      const m = new THREE.InstancedMesh(geo, actorMaterial, n);
+      const m = new THREE.InstancedMesh(geo, crewMaterial, n);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false;
       group.add(m);
       return m;
     };
     const n = TEAM.length * 2;
     this.legs = [inst(legGeo(true, false), n), inst(legGeo(true, true), n), inst(legGeo(false, false), n), inst(legGeo(false, true), n)];
-    const cloth = new Toy().box(0.24, 0.07, 0.42, 0xffffff, { y: -0.03, z: 0.2, glow: 0.18 });
+    const cloth = new Craft().box(0.11, 0.022, 0.4, 0xffffff, { y: -0.01, z: 0.19, mat: 'cloth' });
     this.scarves = inst((cloth.finish().children[0] as THREE.Mesh).geometry, n);
-    const cord = new Toy().mesh(new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0), 0xffffff, { smooth: true, glow: 0.12 });
+    const cord = new Craft().mesh(new THREE.CylinderGeometry(1, 1, 1, 4, 1, true).translate(0, 0.5, 0), 0xffffff, { smooth: true });
     this.ropes = inst((cord.finish().children[0] as THREE.Mesh).geometry, ROPE_COUNT);
     const col = new THREE.Color();
-    TEAM.forEach((d, i) => { this.scarves.setColorAt(i * 2, col.setHex(d.cloth)); this.scarves.setColorAt(i * 2 + 1, col.setHex(d.cloth).multiplyScalar(1.15)); });
-    for (let i = 0; i < ROPE_COUNT; i++) this.ropes.setColorAt(i, col.setHex(i < 6 * REIN_SEGS ? 0x9c4a34 : GOLD));
+    TEAM.forEach((d, i) => { this.scarves.setColorAt(i * 2, col.setHex(d.ribbon)); this.scarves.setColorAt(i * 2 + 1, col.setHex(d.ribbon).multiplyScalar(1.1)); });
+    for (let i = 0; i < ROPE_COUNT; i++) this.ropes.setColorAt(i, col.setHex(i < 6 * REIN_SEGS ? 0x4a2c1c : i < 6 * REIN_SEGS + 3 * TRACE_SEGS ? LEATHER : WOODEN));
 
-    // little warm lights strung along the reins, so the team reads as one line from far away
+    // tiny warm lights along the reins, so the team reads as one line from far away
     const bb = new Builder(), rng = makeRng(12);
-    for (let i = 0; i < 6 * BELLS_PER_SPAN; i++) bb.bulb(0, 0, 0, WARM_BULBS[i % 3], 0.42, 0.6, rng());
+    for (let i = 0; i < 6 * BELLS_PER_SPAN; i++) bb.bulb(0, 0, 0, WARM_BULBS[i % 3], 0.34, 0.5, rng());
     this.bells = bb.build({ actor: true }).children[0] as THREE.Points;
     this.bells.frustumCulled = false; (this.bells.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
     group.add(this.bells);
@@ -537,6 +662,11 @@ export class Sleigh {
     this.tail.set(0, -0.85, 2.7).applyMatrix4(ride.matrixWorld);
     this.poseLegs(t);
     this.poseReins(t);
+    const L = lamps.uLampP.value;
+    L[0].set(0, -0.43, 0).applyMatrix4(this.lantern.matrixWorld);
+    L[1].set(0, COACH[1] + 0.35, COACH[2] - 0.35).applyMatrix4(ride.matrixWorld);
+    L[2].copy(this.nose).applyMatrix4(this.deer[4].head.matrixWorld);
+    lamps.uLampC.value[0].set(2.5, 1.28, 0.46).multiplyScalar(1 + Math.sin(t * 7.1) * 0.03 + Math.sin(t * 12.7) * 0.025); // a flame, not a bulb
   }
 
   private poseSanta(p: SleighPose, dt: number, turn: number, roll: number) {
@@ -604,7 +734,7 @@ export class Sleigh {
     for (let i = 0; i < this.deer.length; i++) {
       const { spec, root, head } = this.deer[i], ph = this.gait + spec.phase;
       for (let s = 0; s < 2; s++) {
-        const x = s ? 0.25 : -0.25, n = i * 2 + s, fp = ph + s * 0.7, hp = ph + 2.5 + s * 0.6;
+        const x = s ? 0.2 : -0.2, n = i * 2 + s, fp = ph + s * 0.7, hp = ph + 2.5 + s * 0.6;
         joint(m1, root.matrix, x, -0.18, -0.6, lerp(0.35 + Math.sin(fp) * 0.88, 1.05 + s * 0.1, g));
         fu.setMatrixAt(n, m1);
         fl.setMatrixAt(n, joint(m1, m1, 0, KNEE, 0, lerp(-0.2 - Math.max(0, Math.cos(fp)) * 1.25, -1.95, g)));
@@ -614,11 +744,11 @@ export class Sleigh {
       }
       // scarf tails ripple behind the neck
       m2.multiplyMatrices(root.matrix, head.matrix);
-      m1.makeRotationY(0.35 + Math.sin(t * 6 + i) * 0.2).setPosition(0.12, 0.3, 0.2);
+      m1.makeRotationY(0.35 + Math.sin(t * 6 + i) * 0.2).setPosition(0.1, 0.26, 0.14);
       m1.premultiply(m2);
       joint(m1, m1, 0, 0, 0, 0.1 + Math.sin(t * 9 + i * 2) * 0.25);
       this.scarves.setMatrixAt(i * 2, m1);
-      this.scarves.setMatrixAt(i * 2 + 1, joint(m1, m1, 0, 0, 0.38, 0.25 + Math.sin(t * 9 + i * 2 - 1.3) * 0.5));
+      this.scarves.setMatrixAt(i * 2 + 1, joint(m1, m1, 0, 0, 0.37, 0.25 + Math.sin(t * 9 + i * 2 - 1.3) * 0.5));
     }
     fu.instanceMatrix.needsUpdate = fl.instanceMatrix.needsUpdate = hu.instanceMatrix.needsUpdate = hl.instanceMatrix.needsUpdate = true;
     this.scarves.instanceMatrix.needsUpdate = true;
@@ -639,24 +769,24 @@ export class Sleigh {
       v1.copy(s < 0 ? this.handL : this.handR);
       for (let r = 0; r < 3; r++) {
         const d = this.deer[r === 2 ? 4 : r * 2 + (s > 0 ? 1 : 0)];
-        v2.set(s * 0.42, 0.42, -0.62).applyMatrix4(d.root.matrix);
-        this.rope(v1, v2, REIN_SEGS, r ? 0.22 : 0.3, 0.036, t + r * 2 + s, true);
+        v2.set(s * 0.3, 0.36, -0.66).applyMatrix4(d.root.matrix);
+        this.rope(v1, v2, REIN_SEGS, r ? 0.22 : 0.3, 0.026, t + r * 2 + s, true);
         v1.copy(v2);
       }
     }
-    // golden centre trace with a swingletree behind each pair
+    // centre trace with a swingletree behind each pair
     v1.set(0, -0.3, -1.5).applyMatrix4(this.ride.matrix);
     for (let r = 0; r < 3; r++) {
       if (r === 2) v2.set(0, -0.1, 1.0).applyMatrix4(this.deer[4].root.matrix);
       else v2.set(this.rowX[r], this.rowY[r] - 0.05 + r * 0.14, this.rowZ[r]);
-      this.rope(v1, v2, TRACE_SEGS, 0.12, 0.045, t + r, false);
+      this.rope(v1, v2, TRACE_SEGS, 0.12, 0.034, t + r, false);
       v1.copy(v2);
     }
     for (let i = 0; i < 4; i++) {
       const d = this.deer[i], r = d.spec.row;
       v1.set(this.rowX[r], this.rowY[r] - 0.05 + r * 0.14, this.rowZ[r]);
       v2.set(-d.spec.side * 0.44, -0.05, 0).applyMatrix4(d.root.matrix);
-      this.rope(v1, v2, 1, 0, 0.055, 0, false);
+      this.rope(v1, v2, 1, 0, 0.042, 0, false);
     }
     this.ropes.instanceMatrix.needsUpdate = true;
     this.bells.geometry.attributes.position.needsUpdate = true;

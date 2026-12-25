@@ -59,7 +59,7 @@ export class Game {
     // soft shadow that tells you exactly where Santa is over the ground
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d')!, gr = g.createRadialGradient(32, 32, 4, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(6,6,30,0.75)'); gr.addColorStop(1, 'rgba(6,6,30,0)');
+    gr.addColorStop(0, 'rgba(0,1,4,0.75)'); gr.addColorStop(1, 'rgba(0,1,4,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     this.shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(7, 17).rotateX(-Math.PI / 2),
@@ -237,7 +237,7 @@ export class Game {
     this.shadow.visible = this.mode === 'play' || this.mode === 'special';
 
     const { lantern, burst } = this.engine;
-    lantern.position.set(f.pos.x, f.pos.y - 3, f.pos.z); lantern.intensity = this.mode === 'title' ? 60 : f.boosting ? 150 : 95;
+    lantern.position.set(f.pos.x, f.pos.y - 3, f.pos.z); lantern.intensity = this.mode === 'title' ? 40 : f.boosting ? 85 : 52;
     this.burstI = damp(this.burstI, 0, this.mode === 'special' ? 0.45 : 1.6, dt); burst.intensity = this.burstI;
     this.engine.flash = this.calm ? 0 : clamp(this.burstI / 900, 0, 0.08);
     this.fadeV = damp(this.fadeV, this.fadeTo, 3.2, dt); this.engine.fade = this.fadeV < 0.004 ? 0 : this.fadeV;

@@ -1,15 +1,19 @@
+import * as THREE from 'three';
 import { Builder } from '../../kit/Builder';
 import { BULBS, BUNGALOW, C, WARM_BULBS } from '../../core/palette';
 import { makeRng, type Rng } from '../../core/rng';
 import { BOUNDS, DELIVERIES, EDGE, inSite, isFree, roadDist, shoreDist, SITES } from '../layout';
-import { gableRoof, house, miniWreath, SCHEMES, shade, siding, type HouseStyle } from '../props/houses';
+import { card, gableRoof, house, miniWreath, SCHEMES, shade, type HouseStyle } from '../props/houses';
 import { board, car, folk, gift, lamp, picnicTable, strand, wisps } from '../props/street';
-import { agave, cedar, oak, xmasTree } from '../props/trees';
+import { agave, bareTree, cedar, oak, pine, xmasTree } from '../props/trees';
 import type { WorldCtx } from '../types';
+
+/** A passer-by who takes a fixed number of draws from the shared generator, so the street plan never depends on what people wear. */
+const passer = (b: Builder, x: number, z: number, ry: number, rng: Rng, o?: Parameters<typeof folk>[5]) => { const own = makeRng(Math.floor(rng() * 1e6)); for (let i = 0; i < 4; i++) rng(); folk(b, x, z, ry, own, o); };
 
 type V2 = [number, number];
 type V3 = [number, number, number];
-const CEDAR_FENCE = 0xb8794c, IRON = 0x2b2748;
+const CEDAR_FENCE = 0x94765c, IRON = 0x24252a, CONCRETE = 0x777a80, TRIM = 0xdad4c6, GLASS = 0x141a26;
 
 /* ------------------------------------------------ light sculptures (bulbs only, so nearly free) ------------------------------------------------ */
 
@@ -24,119 +28,116 @@ const FIGURES = {
 export function lightFigure(b: Builder, kind: keyof typeof FIGURES, x: number, z: number, ry: number, colors: readonly number[], s = 1) {
   b.push(x, 0, z, ry, s);
   for (const line of FIGURES[kind] as readonly (readonly V2[])[]) for (let i = 0; i < line.length - 1; i++)
-    b.lights([line[i][0], line[i][1] + 0.15, 0], [line[i + 1][0], line[i + 1][1] + 0.15, 0], colors, { gap: 0.36, size: 0.5, twinkle: 0.4 });
-  b.pool(0, 0.3, 2.6, colors[0], 0.22).pop();
+    b.lights([line[i][0], line[i][1] + 0.15, 0], [line[i + 1][0], line[i + 1][1] + 0.15, 0], colors, { gap: 0.36, size: 0.42, twinkle: 0.2 });
+  b.pool(0, 0.3, 2.4, colors[0], 0.16).pop();
 }
 
 /* ------------------------------------------------ stampable kit, modelled once ------------------------------------------------ */
 
-const LOOKS: [HouseStyle, number, number][] = [
-  ['cottage', 0x6fb7a8, 1], ['craftsman', 0x86b06b, 0.9], ['shotgun', 0xe38fa3, 1], ['cottage', 0xf0e2c4, 0.7], ['modern', 0xe9b44c, 0.8],
-  ['craftsman', 0x7fa3d1, 1], ['shotgun', 0xe9b44c, 0.8], ['cottage', 0xd97b66, 0.95], ['craftsman', 0xc9d6df, 0.6], ['shotgun', 0x4fb0ae, 1],
-  ['modern', 0x6fb7a8, 1], ['cottage', 0x9c86c4, 0.9], ['craftsman', 0xe9b44c, 0.9], ['shotgun', 0xb65a4a, 0.7], ['cottage', 0x7fa3d1, 0.5], ['craftsman', 0xd97b66, 0.8],
+/** Style, paint, how decorated, and whether the household has gone to bed (about one in three). */
+const LOOKS: [HouseStyle, number, number, 0 | 1][] = [
+  ['cottage', 0x7eb3a5, 1, 0], ['craftsman', 0x8ca26d, 0.9, 0], ['shotgun', 0xd4837e, 1, 0], ['cottage', 0xebeacd, 0.5, 1], ['modern', 0xebbe66, 0.8, 0],
+  ['craftsman', 0x7699be, 1, 0], ['shotgun', 0xe7b65f, 0.8, 0], ['cottage', 0xca6e56, 0.95, 0], ['craftsman', 0xc3d0d7, 0.4, 1], ['shotgun', 0x569995, 1, 0],
+  ['modern', 0x7eb3a5, 0.6, 1], ['cottage', 0x837d96, 0.9, 0], ['craftsman', 0xd7b36e, 0.9, 0], ['shotgun', 0xab5647, 0.5, 1], ['cottage', 0x809db6, 0.4, 1], ['craftsman', 0xbe6854, 0.8, 0],
 ];
 /** Simplified house for the edges of the map: right silhouette, right light, a fifth of the triangles. */
-function farHouse(b: Builder, rng: Rng, wall: number, side: boolean) {
-  const w = side ? 8.4 : 6.6, d = side ? 6.4 : 8.6, roof = rng.pick([0x4d5488, 0x7d4552, 0x3f6070]);
-  b.box(w, 3.7, d, wall, { z: -1, glow: 0.14 });
-  gableRoof(b, { y: 3.7, z: -1, span: side ? d : w, len: side ? w : d, rise: 2.6, side, color: roof, trim: C.cream, fill: shade(wall, 0.85), plain: true });
-  b.box(w, 0.25, 2.2, roof, { y: 2.95, z: d / 2 });
-  for (const x of [-w / 2 + 0.3, w / 2 - 0.3]) b.box(0.24, 2.9, 0.24, C.cream, { x, z: d / 2 + 0.9, glow: 0.1 });
-  b.box(0.9, 2.4, 0.9, C.brick, { x: w * 0.22, y: 5, z: -1.6 });
-  // windows: a pale surround with the pane laid just in front
+function farHouse(b: Builder, rng: Rng, wall: number, side: boolean, asleep: boolean) {
+  const w = side ? 8.4 : 6.6, d = side ? 6.4 : 8.6, roof = rng.pick([0x3a3b40, 0x4a3b33, 0x3e4750]);
+  b.box(w, 3.7, d, wall, { z: -1, mat: 'siding' });
+  gableRoof(b, { y: 3.7, z: -1, span: side ? d : w, len: side ? w : d, rise: 2.6, side, color: roof, trim: TRIM, fill: shade(wall, 0.82), plain: true });
+  b.box(w, 0.14, 2.2, roof, { y: 2.95, z: d / 2, snow: 1 });
+  for (const x of [-w / 2 + 0.3, w / 2 - 0.3]) b.box(0.2, 2.9, 0.2, TRIM, { x, z: d / 2 + 0.9, snow: 0 });
+  b.box(0.8, 2.3, 0.8, C.brick, { x: w * 0.22, y: 5, z: -1.6 });
+  // windows: a painted surround with the pane laid just in front
   const panes = (x: number, z: number, ry: number, ww: number, cols: number, lit: number) => {
-    b.windows({ x, y: 1.05, z, ry, w: ww, h: 1.9, cols, rows: 1, fillX: 0.62, fillY: 0.98, lit: 1, glow: 0.14, colors: [C.cream], rng });
-    b.push(x, 0, z, ry).windows({ y: 1.05, z: 0.05, w: ww, h: 1.9, cols, rows: 1, fillX: 0.46, fillY: 0.76, lit, rng }).pop();
-  };
-  panes(0, d / 2 - 1, 0, w * 0.96, 3, 1); panes(w / 2, -1, Math.PI / 2, d * 0.8, 2, 0.85); panes(0, -d / 2 - 1, Math.PI, w * 0.84, 2, 0.85);
-  // painted gable edge on the ends the camera sees, and a front step
-  const rx = side ? w / 2 + 0.52 : 0, k = 2.6 / ((side ? d : w) / 2), hs = (side ? d : w) / 2 + 0.58;
-  b.push(rx, 3.7 - k * 0.55, side ? -1 : d / 2 - 0.48, side ? Math.PI / 2 : 0).extrude([[-hs, -0.1], [0, k * hs - 0.1], [hs, -0.1], [hs, 0.24], [0, k * hs + 0.24], [-hs, 0.24]], 0.12, C.cream, { glow: 0.12 }).pop();
-  b.box(w, 0.4, 2.1, C.wood, { z: d / 2 + 0.05, glow: 0.12 }).box(1.8, 0.22, 0.7, C.sidewalk, { z: d / 2 + 1.4 });
-  if (rng() < 0.75) b.lights([-w / 2, 3.1, d / 2 + 1.15], [w / 2, 3.1, d / 2 + 1.15], rng.pick(SCHEMES), { gap: 0.8, size: 0.75 });
-  b.pool(0, d / 2 + 1.5, 4.5, C.amber, 0.3);
-}
-/** Bare winter pecan: a tall vase of branches, a few with fairy lights. */
-function pecan(b: Builder, rng: Rng, lit: boolean) {
-  const bark = 0x75616c, fork: V3 = [0.1, 2.6, 0];
-  b.rod([0, -0.1, 0], fork, 0.42, bark, { r2: 0.3, sides: 5, snow: 0 });
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * 6.28 + rng() * 0.8, k: V3 = [Math.cos(a) * 1.5, 5 + rng(), Math.sin(a) * 1.5];
-    b.rod(fork, k, 0.22, bark, { r2: 0.12, sides: 3, snow: 0.5 });
-    for (let j = 0; j < 2; j++) {
-      const c = a + (j - 0.5) * 1.2, tip: V3 = [Math.cos(c) * rng.range(2.6, 3.3), 7.2 + rng() * 1.8, Math.sin(c) * rng.range(2.6, 3.3)];
-      b.rod(k, tip, 0.11, bark, { r2: 0.03, sides: 3, snow: 0.6 });
-      if (lit) b.lights(k, tip, WARM_BULBS, { gap: 0.55, size: 0.5 });
+    b.push(x, 1.1, z, ry);
+    for (let i = 0; i < cols; i++) {
+      const u = -ww / 2 + (ww / cols) * (i + 0.5), on = rng() < (asleep ? 0 : lit);
+      card(b, u, 0, 0.04, 0, 1.32, 1.86, TRIM);
+      b.pane(1.02, 1.54, on ? rng.pick([0xffb65c, 0xffa246, 0xffcb82, 0xffae50]) : GLASS, { x: u, y: 0.16, z: 0.09, glow: on ? rng.range(0.32, 0.55) : 0 });
     }
-    if (lit) b.lights(fork, k, WARM_BULBS, { gap: 0.55, size: 0.5 });
-  }
-  if (lit) b.pool(0, 0, 4.5, C.amber, 0.28);
+    b.pop();
+  };
+  panes(0, d / 2 - 1, 0, w * 0.96, 3, 0.8); panes(w / 2, -1, Math.PI / 2, d * 0.8, 2, 0.6); panes(0, -d / 2 - 1, Math.PI, w * 0.84, 2, 0.75);
+  // rake board on the end the camera sees, and a front step
+  const rx = side ? w / 2 + 0.52 : 0, k = 2.6 / ((side ? d : w) / 2), hs = (side ? d : w) / 2 + 0.58;
+  b.push(rx, 3.7 - k * 0.55, side ? -1 : d / 2 - 0.48, side ? Math.PI / 2 : 0).extrude([[-hs, -0.1], [0, k * hs - 0.1], [hs, -0.1], [hs, 0.16], [0, k * hs + 0.16], [-hs, 0.16]], 0.1, TRIM, { snow: 0 }).pop();
+  b.box(w, 0.4, 2.1, 0x6d5140, { z: d / 2 + 0.05, mat: 'wood', snow: 0.2 }).box(1.8, 0.22, 0.7, CONCRETE, { z: d / 2 + 1.4 });
+  if (!asleep && rng() < 0.55) b.lights([-w / 2, 3.1, d / 2 + 1.15], [w / 2, 3.1, d / 2 + 1.15], rng.pick(SCHEMES), { gap: 0.8, size: 0.6, twinkle: 0.25 });
+  if (!asleep) b.pool(0, d / 2 + 0.8, 2.8, C.amber, 0.24, 0.05);
 }
-/** 6-unit run of pointed pickets with a rail, facing +z. */
+/** Bare winter pecan, a few with fairy lights along the main limbs. */
+function pecan(b: Builder, rng: Rng, lit: boolean) {
+  const runs = bareTree(b, rng);
+  if (lit) { for (const [a, c] of runs) b.lights(a, c, WARM_BULBS, { gap: 0.5, size: 0.42, twinkle: 0.25 }); b.pool(0, 0, 3.8, C.amber, 0.22); }
+}
+const PICKET = new THREE.ShapeGeometry(new THREE.Shape(([[-0.17, 0], [0.17, 0], [0.17, 0.92], [0, 1.12], [-0.17, 0.92]] as const).map(([x, y]) => new THREE.Vector2(x, y))));
+for (let i = 0, n = PICKET.attributes.normal; i < n.count; i++) n.setXYZ(i, -0.2, 0.62, 0.76); // white paint picks up some of the sky
+/** 6-unit run of pointed pickets with a rail, facing +z; snow lies along the rail. */
 function pickets(b: Builder, rng: Rng, lit: boolean) {
-  b.box(6, 0.14, 0.1, C.cream, { y: 0.75, glow: 0.1, snow: 1 }).box(6, 0.12, 0.1, C.cream, { y: 0.3, glow: 0.08 });
-  b.windows({ y: 0, z: 0.03, w: 6, h: 1.12, cols: 11, rows: 1, fillX: 0.6, fillY: 1, lit: 1, glow: 0.13, colors: [C.cream], arch: true, rng });
-  if (lit) b.lights([-3, 0.98, 0.12], [3, 0.98, 0.12], BULBS, { gap: 0.6, size: 0.5 });
+  b.box(6, 0.1, 0.12, TRIM, { y: 0.76, snow: 1 }).box(6, 0.1, 0.1, TRIM, { y: 0.28, snow: 0.6 });
+  for (let i = 0; i < 11; i++) b.mesh(PICKET, shade(TRIM, rng.range(0.82, 1)), { x: -2.73 + i * 0.546, y: rng.range(-0.04, 0.02), z: 0.07, snow: 0, smooth: true });
+  if (lit) b.lights([-3, 0.98, 0.14], [3, 0.98, 0.14], WARM_BULBS, { gap: 0.6, size: 0.42, twinkle: 0.25 });
 }
-/** Horizontal cedar-board fence, 7 units. */
+/** Horizontal cedar-board fence, 7 units, silvered by the weather. */
 function boards(b: Builder, rng: Rng) {
-  for (const x of [-3.4, 0, 3.4]) b.box(0.24, 1.95, 0.24, shade(CEDAR_FENCE, 0.75), { x });
-  b.box(7, 1.65, 0.12, CEDAR_FENCE, { y: 0.15, z: 0.08, glow: 0.05, snow: 1 });
-  siding(b, rng, 0, 0.15, 0.12, 0, 7, 1.65, 5, shade(CEDAR_FENCE, 0.6));
+  for (const x of [-3.4, 0, 3.4]) b.box(0.2, 1.95, 0.2, shade(CEDAR_FENCE, 0.75), { x, mat: 'wood' });
+  for (let i = 0; i < 4; i++) b.box(7, 0.37, 0.08, shade(CEDAR_FENCE, rng.range(0.8, 1.1)), { y: 0.14 + i * 0.42, z: 0.1, mat: 'wood', snow: i > 2 ? 1 : 0.4 });
 }
 /** Row of paper-bag lanterns either side of a walk running along z. */
 function luminarias(b: Builder) {
   for (const x of [-1.15, 1.15]) for (let i = 0; i < 4; i++) {
-    b.box(0.36, 0.55, 0.32, 0xffc983, { x, z: i * 1.05 - 1.5, glow: 0.5 }).bulb(x, 0.42, i * 1.05 - 1.5, C.amber, 1.1, 0.35);
+    b.box(0.34, 0.5, 0.3, 0xe8a860, { x, z: i * 1.05 - 1.5, glow: 0.36 }).bulb(x, 0.32, i * 1.05 - 1.5, C.amber, 0.9, 0.3);
   }
-  b.pool(0, 0, 2.6, C.amber, 0.3);
+  b.pool(0, 0, 2.2, C.amber, 0.16);
 }
 /** Timber power pole with a warm lamp on an arm. */
 function pole(b: Builder) {
-  b.cyl(0.15, 0.22, 8.6, 5, C.wood, { glow: 0.04 }).box(2.6, 0.18, 0.18, C.wood, { y: 7.7 }).box(0.45, 0.9, 0.45, 0x8f98c8, { x: 0.34, y: 6.1, snow: 0.5 });
-  b.rod([0, 6, 0], [0, 6.5, 1.7], 0.07, IRON, { snow: 0, sides: 3 }).cone(0.62, 0.45, 6, 0x35607a, { y: 6.2, z: 1.7 }).sphere(0.24, C.amber, { y: 6.15, z: 1.7, detail: 0, glow: 1 });
-  b.halo(0, 6, 1.7, C.amber, 5.5, 0.32).pool(0, 1.9, 6, C.amber, 0.42);
+  b.cyl(0.14, 0.2, 8.6, 6, 0x5a4636, { mat: 'wood', snow: 0.4 }).box(2.6, 0.15, 0.15, 0x5a4636, { y: 7.7, mat: 'wood' }).cyl(0.24, 0.24, 0.85, 7, 0x73787c, { x: 0.38, y: 6.1, mat: 'metal' });
+  b.rod([0, 6, 0], [0, 6.5, 1.7], 0.06, IRON, { snow: 0, sides: 3 }).cone(0.55, 0.36, 7, 0x3a4244, { y: 6.24, z: 1.7, mat: 'metal' }).sphere(0.2, C.amber, { y: 6.18, z: 1.7, detail: 0, glow: 1 });
+  b.halo(0, 6, 1.7, C.amber, 4.5, 0.24).pool(0, 1.9, 5, C.amber, 0.4);
 }
 /** The good stuff that happens behind East Side houses. Local origin = middle of the yard. */
 const YARDS: ((b: Builder, rng: Rng) => void)[] = [
   // fire pit and lawn chairs under a strand
   (b) => {
-    b.cyl(0.95, 1.05, 0.45, 8, 0x8b7d92, { snow: 0.4 }).cone(0.5, 1, 5, 0xff8a2e, { y: 0.35, glow: 0.8, flicker: 0.4 }).halo(0, 1, 0, 0xff9640, 5, 0.42).pool(0, 0, 4, 0xff9640, 0.55);
-    for (const [a, c] of [[0.4, C.teal], [2.2, C.red], [4, C.gold]] as const) b.push(Math.cos(a) * 2.2, 0, Math.sin(a) * 1.9, -a - Math.PI / 2).box(0.9, 0.12, 0.8, c, { y: 0.55, glow: 0.1 }).box(0.9, 0.85, 0.12, c, { y: 0.6, z: -0.42, glow: 0.12 }).box(0.7, 0.55, 0.08, 0xaab3d8, { snow: 0 }).pop();
+    b.cyl(0.95, 1.05, 0.45, 8, 0x6a655f, { snow: 0.4, mat: 'stone' }).cone(0.42, 0.9, 5, 0xff8a2e, { y: 0.35, glow: 0.8, flicker: 0.4 }).halo(0, 0.9, 0, 0xff9640, 4, 0.34).pool(0, 0, 3.6, 0xff9640, 0.46);
+    for (const [a, c] of [[0.4, 0x3f5f5a], [2.2, 0x7d2a28], [4, 0x8a6a3a]] as const) b.push(Math.cos(a) * 2.2, 0, Math.sin(a) * 1.9, -a - Math.PI / 2).box(0.9, 0.12, 0.8, c, { y: 0.55, mat: 'wood' }).box(0.9, 0.85, 0.12, c, { y: 0.6, z: -0.42, mat: 'wood' }).box(0.7, 0.55, 0.08, 0x54504c, { snow: 0 }).pop();
   },
   // hen house with a star
-  (b, rng) => {
-    b.box(2.6, 1.7, 1.9, 0xb5423c, { y: 0.55, glow: 0.14 }).box(2.2, 0.55, 1.5, 0x3b3358, { snow: 0 });
-    gableRoof(b, { y: 2.2, span: 1.9, len: 2.6, rise: 0.95, over: 0.3, ends: 0.25, side: true, color: 0x4d5488, trim: C.cream, fill: 0xb5423c, plain: true });
-    b.windows({ x: 0.5, y: 1, z: 0.95, w: 0.7, h: 0.7, cols: 1, rows: 1, fillX: 1, fillY: 1, lit: 1, rng, colors: [C.amber] }).pushR(-0.7, 0, 1.6, -0.75, 0, 0).box(0.6, 0.08, 1.7, C.wood, { y: 0.45 }).pop();
-    for (const x of [1.9, 2.7, 3.2]) b.sphere(0.3, x > 3 ? 0x9a5a3a : C.cream, { x, y: 0.35, z: 0.9 + (x % 1), detail: 0, glow: 0.12 }).cone(0.09, 0.2, 4, C.red, { x: x + 0.12, y: 0.6, z: 0.9 + (x % 1), glow: 0.3 });
-    b.pool(1, 1.6, 3.2, C.amber, 0.32);
+  (b) => {
+    b.box(2.6, 1.7, 1.9, 0x9a4236, { y: 0.55, mat: 'siding' }).box(2.2, 0.55, 1.5, 0x3a3632, { snow: 0 });
+    gableRoof(b, { y: 2.2, span: 1.9, len: 2.6, rise: 0.95, over: 0.3, ends: 0.25, side: true, color: 0x3a3b40, trim: TRIM, fill: 0x9a4236, plain: true });
+    b.pane(0.6, 0.6, C.amber, { x: 0.5, y: 1.05, z: 1, glow: 0.4 }).pushR(-0.7, 0, 1.6, -0.75, 0, 0).box(0.6, 0.08, 1.7, C.wood, { y: 0.45 }).pop();
+    for (const x of [1.9, 2.7, 3.2]) b.sphere(0.3, x > 3 ? 0x9a5a3a : C.cream, { x, y: 0.35, z: 0.9 + (x % 1), detail: 0, smooth: true, sx: 1.2, mat: 'fur', snow: 0.2 }).cone(0.09, 0.2, 4, C.red, { x: x + 0.12, y: 0.6, z: 0.9 + (x % 1) });
+    b.pool(1, 1.6, 2.6, C.amber, 0.24);
   },
   // galvanised stock-tank pool, frozen, with a duck
   (b) => {
-    b.cyl(1.9, 1.9, 0.95, 12, 0x99a4cf, { glow: 0.05 }).cyl(1.7, 1.7, 0.05, 12, 0x8fd0ff, { y: 0.93, glow: 0.22 });
-    b.sphere(0.34, C.gold, { x: 0.4, y: 1.2, z: 0.3, sy: 0.8, glow: 0.35 }).sphere(0.2, C.gold, { x: 0.62, y: 1.52, z: 0.42, glow: 0.35, detail: 0 }).cone(0.09, 0.22, 4, 0xff8a3c, { x: 0.8, y: 1.5, z: 0.52, rx: 1.2, ry: 0.8, glow: 0.4 });
-    b.lights([-1.9, 0.95, 0.2], [0, 0.95, 1.95], SCHEMES[3], { gap: 0.5, size: 0.5 }).lights([0, 0.95, 1.95], [1.9, 0.95, 0.2], SCHEMES[3], { gap: 0.5, size: 0.5 });
+    b.cyl(1.9, 1.9, 0.95, 12, 0x7f868a, { mat: 'metal' }).cyl(1.74, 1.74, 0.05, 14, 0x5f7f90, { y: 0.93, mat: 'gloss', snow: 0.35 });
+    b.sphere(0.34, C.gold, { x: 0.4, y: 1.2, z: 0.3, sy: 0.8, smooth: true, detail: 0, mat: 'gloss' }).sphere(0.2, C.gold, { x: 0.62, y: 1.52, z: 0.42, smooth: true, detail: 0, mat: 'gloss' }).cone(0.09, 0.22, 4, 0xff8a3c, { x: 0.8, y: 1.5, z: 0.52, rx: 1.2, ry: 0.8 });
+    b.lights([-1.9, 0.95, 0.2], [0, 0.95, 1.95], SCHEMES[3], { gap: 0.5, size: 0.42, twinkle: 0.2 }).lights([0, 0.95, 1.95], [1.9, 0.95, 0.2], SCHEMES[3], { gap: 0.5, size: 0.42, twinkle: 0.2 });
   },
   // picnic table and a strand between posts
   (b) => {
-    picnicTable(b, 0, 0, 0.15, 0x9c6a4a);
+    picnicTable(b, 0, 0, 0.15, 0x6d5140);
     for (const x of [-3, 3]) b.box(0.18, 3.6, 0.18, C.wood, { x, z: -0.6, snow: 0.5 });
-    b.lights([-3, 3.6, -0.6], [3, 3.6, -0.6], WARM_BULBS, { gap: 0.6, sag: 0.8, size: 0.75 }).pool(0, 0, 4, C.amber, 0.36);
+    b.lights([-3, 3.6, -0.6], [3, 3.6, -0.6], WARM_BULBS, { gap: 0.6, sag: 0.8, size: 0.55, twinkle: 0.2 }).pool(0, 0, 3.4, C.amber, 0.26);
   },
   // tiny silver travel trailer
-  (b, rng) => {
-    b.extrude([[-2, 0.55], [2, 0.55], [2.25, 1.1], [2.1, 2], [1.4, 2.5], [-1.4, 2.5], [-2.1, 2], [-2.25, 1.1]], 1.9, 0xaeb9e0, { glow: 0.07 }).box(4.4, 0.18, 1.96, C.teal, { y: 1.25, glow: 0.25 });
-    b.windows({ x: -0.5, y: 1.5, z: 0.98, w: 1.8, h: 0.7, cols: 2, rows: 1, rng, lit: 1 }).box(0.75, 1.5, 0.08, C.red, { x: 1.2, y: 0.6, z: 0.97, glow: 0.18 });
-    for (const x of [-0.6, 0.4]) b.cyl(0.4, 0.4, 0.25, 7, 0x17172e, { x, y: 0.4, z: 0.75, rx: Math.PI / 2, snow: 0 });
-    b.lights([-2.1, 2.45, 1.05], [2.1, 2.45, 1.05], BULBS, { gap: 0.5, size: 0.55 }).pool(0, 1.8, 3, C.amber, 0.3);
+  (b) => {
+    b.extrude([[-2, 0.55], [2, 0.55], [2.25, 1.1], [2.1, 2], [1.4, 2.5], [-1.4, 2.5], [-2.1, 2], [-2.25, 1.1]], 1.9, 0x8d9398, { mat: 'metal', smooth: false }).box(4.4, 0.18, 1.96, 0x35605c, { y: 1.25, snow: 0 });
+    for (const x of [-1.0, 0]) b.pane(0.72, 0.52, C.amber, { x, y: 1.6, z: 1.0, glow: 0.42 });
+    b.box(0.75, 1.5, 0.08, 0x7d2a28, { x: 1.2, y: 0.6, z: 0.97, snow: 0 });
+    for (const x of [-0.6, 0.4]) b.cyl(0.4, 0.4, 0.25, 7, 0x16171a, { x, y: 0.4, z: 0.75, rx: Math.PI / 2, snow: 0 });
+    b.lights([-2.1, 2.45, 1.05], [2.1, 2.45, 1.05], BULBS, { gap: 0.5, size: 0.45, twinkle: 0.3 }).pool(0, 1.8, 2.6, C.amber, 0.24);
   },
   // garden shed and stacked firewood
-  (b, rng) => {
-    b.box(2.8, 2.1, 2.2, 0x7fa3d1, { glow: 0.13 });
-    gableRoof(b, { y: 2.1, span: 2.8, len: 2.2, rise: 1.1, over: 0.3, ends: 0.3, color: 0x7d4552, trim: C.cream, fill: C.cream, plain: true });
-    b.box(1.1, 1.75, 0.1, C.cream, { z: 1.12, glow: 0.12 }); siding(b, rng, 0, 0.1, 1.13, 0, 1.1, 1.6, 3, 0x9fb4d8); miniWreath(b, 0, 1.25, 1.2, 0.26);
-    for (let i = 0; i < 5; i++) b.cyl(0.24, 0.24, 1.2, 5, C.wood, { x: 2.1 + (i % 3) * 0.48 + (i > 2 ? 0.24 : 0), y: 0.24 + (i > 2 ? 0.42 : 0), z: 0.6, rx: Math.PI / 2 });
+  (b) => {
+    b.box(2.8, 2.1, 2.2, 0x7c93a8, { mat: 'siding' });
+    gableRoof(b, { y: 2.1, span: 2.8, len: 2.2, rise: 1.1, over: 0.3, ends: 0.3, color: 0x4a3b33, trim: TRIM, fill: 0x7c93a8, plain: true });
+    b.box(1.1, 1.75, 0.1, 0x7a6a56, { z: 1.12, mat: 'wood', snow: 0 }); miniWreath(b, 0, 1.25, 1.2, 0.26);
+    for (let i = 0; i < 5; i++) b.cyl(0.24, 0.24, 1.2, 5, C.wood, { x: 2.1 + (i % 3) * 0.48 + (i > 2 ? 0.24 : 0), y: 0.24 + (i > 2 ? 0.42 : 0), z: 0.6, rx: Math.PI / 2, mat: 'bark' });
   },
 ];
 
@@ -163,31 +164,28 @@ export function prune(b: Builder, ry?: number): Builder {
 }
 /** Three-ball snowman, light enough for every other front yard. */
 function yardSnowman(b: Builder, x: number, z: number, s: number, ry: number, hat: number) {
-  b.push(x, 0, z, ry, s).sphere(0.9, C.snow, { y: 0.75, detail: 0, smooth: true, glow: 0.05, snow: 1 }).sphere(0.64, C.snow, { y: 1.9, detail: 0, smooth: true, glow: 0.05, snow: 1 }).sphere(0.46, C.snow, { y: 2.8, detail: 0, smooth: true, glow: 0.05, snow: 1 });
-  b.cone(0.1, 0.55, 4, 0xff8a3c, { y: 2.8, z: 0.4, rx: Math.PI / 2, glow: 0.3 }).cyl(0.5, 0.56, 0.24, 7, hat, { y: 2.28, glow: 0.22 }).cyl(0.62, 0.62, 0.08, 7, C.ink, { y: 3.12 }).cyl(0.38, 0.4, 0.6, 6, C.ink, { y: 3.15 });
+  b.push(x, 0, z, ry, s).sphere(0.9, C.snow, { y: 0.75, sy: 0.9, detail: 0, smooth: true }).sphere(0.64, C.snow, { y: 1.9, sy: 0.92, detail: 0, smooth: true }).sphere(0.46, C.snow, { y: 2.8, detail: 0, smooth: true });
+  b.cone(0.1, 0.55, 4, 0xc4662c, { y: 2.8, z: 0.4, rx: Math.PI / 2, snow: 0 }).cyl(0.5, 0.56, 0.24, 8, hat, { y: 2.28, mat: 'cloth', snow: 0.3 }).cyl(0.62, 0.62, 0.08, 7, C.ink, { y: 3.12 }).cyl(0.38, 0.4, 0.6, 6, C.ink, { y: 3.15 });
   for (const k of [-0.16, 0.16]) b.box(0.1, 0.12, 0.08, C.ink, { x: k, y: 2.9, z: 0.42, snow: 0 });
   for (const k of [-1, 1]) b.rod([k * 0.55, 2, 0], [k * 1.3, 2.5, 0.1], 0.05, C.bark, { sides: 3, snow: 0 });
   b.pop();
 }
-/** Slim conifer for distant streets. */
-function farTree(b: Builder, tint: number) {
-  b.cone(1.9, 3, 6, tint, { y: 0.6, glow: 0.06, snow: 0.5 }).cone(1.45, 2.7, 6, shade(tint, 1.15), { y: 2.2, glow: 0.06, snow: 0.5, ry: 0.5 }).cone(0.95, 2.4, 6, shade(tint, 1.3), { y: 3.9, glow: 0.06, snow: 0.5 });
-}
-
 function makeKit() {
   const rng = makeRng(1225), raw = (fn: (b: Builder) => void) => { const b = new Builder(); fn(b); return b; }, mk = (fn: (b: Builder) => void) => prune(raw(fn));
   /** The same model prepared for facing the camera, facing away from it, and any other angle. */
   const faced = (fn: (b: Builder) => void) => { const b = raw(fn), v = (ry?: number) => prune(new Builder().stamp(b), ry); return { s: v(0), n: v(Math.PI), any: v() }; };
   return {
-    houses: LOOKS.map(([style, color, festive]) => faced((b) => house(b, rng, { style, color, festive }))),
-    far: BUNGALOW.map((c, i) => faced((b) => farHouse(b, rng, c, i % 2 === 0))),
-    farTrees: [0x1f5a48, 0x2a6650, 0x3a6a48].map((c) => mk((b) => farTree(b, c))),
+    houses: LOOKS.map(([style, color, festive, asleep]) => faced((b) => house(b, rng, { style, color, festive, asleep: !!asleep }))),
+    far: BUNGALOW.map((c, i) => faced((b) => farHouse(b, rng, shade(c, 1.15), i % 2 === 0, i % 3 === 1))),
+    farTrees: [0, 1, 2].map((i) => mk((b) => pine(b, i))),
     oaks: [0, 1, 2].map(() => mk((b) => oak(b, 0, 0, 1, rng))),
+    /** Lighter oaks for streets Santa only passes over. */
+    oaksFar: [0, 1, 2].map(() => mk((b) => oak(b, 0, 0, 1, rng, { far: true }))), litOakFar: mk((b) => oak(b, 0, 0, 1, rng, { far: true, wrapped: true })),
     litOak: mk((b) => oak(b, 0, 0, 1, rng, { wrapped: true })),
     pecans: [mk((b) => pecan(b, rng, false)), mk((b) => pecan(b, rng, true)), mk((b) => pecan(b, rng, false))],
     cedars: [0, 1].map(() => mk((b) => cedar(b, 0, 0, 1, rng))),
-    xmas: [BULBS, WARM_BULBS, SCHEMES[4]].map((bulbs) => mk((b) => xmasTree(b, 0, 0, 0, 3.6, { bulbs }))),
-    cars: [C.red, C.teal, 0xe6dfd0, 0x4b6fb5, C.gold, 0x7a4a6a].map((c, i) => faced((b) => car(b, 0, 0, 0, c, { tree: i === 1 || i === 3, rng }))),
+    xmas: [undefined, undefined, BULBS].map((bulbs) => mk((b) => xmasTree(b, 0, 0, 0, 3.6, { bulbs }))),
+    cars: [0x7d2226, 0x2f5552, 0xa8a49a, 0x35486a, 0x8a6a38, 0x3c3e44].map((c, i) => faced((b) => car(b, 0, 0, 0, c, { tree: i === 1 || i === 3, rng }))),
     pickets: mk((b) => pickets(b, rng, false)), litPickets: mk((b) => pickets(b, rng, true)),
     boards: prune(raw((b) => boards(b, rng)), 0), luminarias: mk(luminarias), pole: mk(pole),
     yards: YARDS.map((fn) => mk((b) => fn(b, rng))),
@@ -195,11 +193,11 @@ function makeKit() {
     fronts: [
       mk((b) => { for (const k of [-1, 1]) lightFigure(b, 'cane', k * 1.5, 0.5, k > 0 ? Math.PI : 0, SCHEMES[4], 0.75); }),
       mk((b) => yardSnowman(b, 3.5, 0, 0.75, 0.2, C.red)),
-      mk((b) => { yardSnowman(b, -3.6, 0, 0.8, 0.3, C.teal); yardSnowman(b, -2.3, 0.5, 0.5, 0.1, C.gold); }),
+      mk((b) => { yardSnowman(b, -3.6, 0, 0.8, 0.3, 0x2f5552); yardSnowman(b, -2.3, 0.5, 0.5, 0.1, C.red); }),
       mk((b) => { lightFigure(b, 'deer', 3, 0.3, 0, WARM_BULBS, 0.72); lightFigure(b, 'deer', -3, 0, Math.PI, WARM_BULBS, 0.6); }),
-      mk((b) => { lightFigure(b, 'cactus', 3.4, 0.2, 0.1, [0x35d36b], 0.8); agave(b, -3.4, 0, 0.7, rng); }),
-      mk((b) => { lightFigure(b, 'star', -3.3, 0.3, 0.1, [C.gold], 0.75); gift(b, 3, 0, 0.2, 0.9, C.red, C.gold, 0.4); gift(b, 4, 0, -0.2, 0.7, C.teal, C.cream, -0.2); }),
-      mk((b) => { lightFigure(b, 'boot', 3.4, 0.3, 0.1, [0xff3b3b], 0.75); }),
+      mk((b) => { lightFigure(b, 'cactus', 3.4, 0.2, 0.1, [0x4fae62], 0.8); agave(b, -3.4, 0, 0.7, rng); }),
+      mk((b) => { lightFigure(b, 'star', -3.3, 0.3, 0.1, WARM_BULBS, 0.75); gift(b, 3, 0, 0.2, 0.9, C.red, C.gold, 0.4); gift(b, 4, 0, -0.2, 0.7, 0x2f5552, C.cream, -0.2); }),
+      mk((b) => { lightFigure(b, 'boot', 3.4, 0.3, 0.1, [0xff4a34], 0.75); }),
     ],
   };
 }
@@ -218,8 +216,8 @@ const outside = (x: number, z: number) => Math.max(BOUNDS.minX - x, x - BOUNDS.m
 
 /** Residential lane: snowy crown with two worn wheel tracks. */
 function laneStrip(b: Builder, x0: number, x1: number, z: number) {
-  b.strip([[x0, z], [x1, z]], 6, 0x6d6fa4, { y: 0.045, snow: 0.35 });
-  for (const k of [-1.25, 1.25]) b.strip([[x0, z + k], [x1, z + k]], 0.95, 0x3d3c6a, { y: 0.075, snow: 0 });
+  b.strip([[x0, z], [x1, z]], 6, 0x5a5c62, { y: 0.045, snow: 0.55 });
+  for (const k of [-1.25, 1.25]) b.strip([[x0, z + k], [x1, z + k]], 0.95, 0x34363d, { y: 0.075, snow: 0.12 });
 }
 
 /** Lays out streets of houses and yards, sharing one Builder per 100 x 100 cell so distant blocks cull away. */
@@ -262,8 +260,8 @@ export class Hood {
     if (!this.free(x, z, r, o.hand)) return false;
     this.claim(x, z, r);
     const far = outside(x, z), kind = o.kind ?? (far > 25 ? (rng() < 0.8 ? 'far' : 'oak') : (['oak', 'oak', 'oak', 'pecan', 'pecan', 'far', 'cedar', 'far', 'lit', 'xmas'] as const)[rng.int(0, 9)]);
-    const s = o.s ?? rng.range(0.8, 1.15), ry = rng() * 6.28;
-    this.stamp(kind === 'oak' ? rng.pick(K.oaks) : kind === 'far' ? rng.pick(K.farTrees) : kind === 'lit' ? K.litOak : kind === 'pecan' ? rng.pick(K.pecans) : kind === 'cedar' ? rng.pick(K.cedars) : rng.pick(K.xmas), x, z, ry, s);
+    const s = o.s ?? rng.range(0.8, 1.15), ry = rng() * 6.28, near = onRoute(x, z);
+    this.stamp(kind === 'oak' ? rng.pick(near ? K.oaks : K.oaksFar) : kind === 'far' ? rng.pick(K.farTrees) : kind === 'lit' ? (near ? K.litOak : K.litOakFar) : kind === 'pecan' ? rng.pick(K.pecans) : kind === 'cedar' ? rng.pick(K.cedars) : rng.pick(K.xmas), x, z, ry, s);
     return true;
   }
 
@@ -280,7 +278,7 @@ export class Hood {
     if (o.far) { this.stamp(turned(K.far[(i * 4) % K.far.length], ry), x, z, ry, rng.range(0.98, 1.12)); return true; }
     this.stamp(turned(K.houses[o.look ?? (i * 5) % K.houses.length], ry), x, z, ry);
     const front = o.front ?? 3.5, back = Math.cos(ry) < -0.3, [fx, fz] = w(0, 7.4);
-    if (o.walk !== false) { const b = this.at(x, z); b.push(x, 0, z, ry).box(1.5, 0.09, front + 0.4, 0x8a90c4, { z: 5.5 + front / 2, snow: 0.35 }).pop(); }
+    if (o.walk !== false) { const b = this.at(x, z); b.push(x, 0, z, ry).box(1.5, 0.09, front + 0.4, CONCRETE, { z: 5.5 + front / 2, snow: 0.5 }).pop(); }
     const sc = o.scene ?? (back ? 99 : rng.int(0, 13));
     if (sc < K.fronts.length) this.stamp(K.fronts[sc], fx, fz, ry);
     else if (sc === 7 || sc === 8) this.stamp(K.luminarias, fx, fz, ry);
@@ -305,7 +303,7 @@ export class Hood {
         const to = ok ? x : x - 6;
         if (to - from > 24) {
           this.lanes.push({ x0: from, x1: to, z });
-          for (const e of [from, to]) if (roadDist(e, z) > 3) this.at(e, z).cyl(5, 5, 0.045, 14, 0x6d6fa4, { x: e, z, snow: 0.35 });
+          for (const e of [from, to]) if (roadDist(e, z) > 3) this.at(e, z).cyl(5, 5, 0.045, 14, 0x5a5c62, { x: e, z, snow: 0.55 });
           for (let a = from; a < to - 0.1; ) { const c = Math.min(to, a + 30); laneStrip(this.at((a + c) / 2, z), a, c + 0.05, z); a = c; }
           if (outside((from + to) / 2, z) < 40) for (let a = from + 9; a < to - 5; a += 34) {
             this.at(a, z).stamp(K.pole, a, 0, z - 3.6);
@@ -361,21 +359,20 @@ export class Hood {
 
 /** Little white clapboard church with a lit steeple; faces +z, about 9 x 15, 15 tall. */
 export function chapel(b: Builder, rng: Rng) {
-  const wall = 0xf0e8e0;
-  b.box(8, 0.7, 12.4, 0x8b7d92, { snow: 0.4 }).box(7.4, 4.6, 11, wall, { y: 0.6, z: -0.5, glow: 0.15 });
-  gableRoof(b, { y: 5.2, z: -0.5, span: 7.4, len: 11, rise: 3.6, over: 0.5, ends: 0.4, color: 0x5a3f58, trim: C.cream, fill: wall });
-  siding(b, rng, 3.7, 0.6, -0.5, Math.PI / 2, 11, 4.6, 7, wall);
-  b.windows({ x: 3.7, y: 1.5, z: -0.5, ry: Math.PI / 2, w: 9.4, h: 3, cols: 4, rows: 1, fillX: 0.5, fillY: 0.9, arch: true, lit: 1, glow: 0.6, colors: [0xffb65c, 0xff8f7a, 0x8fd0ff, 0xffd58a], rng });
+  const wall = 0xb9b4a8, roof = 0x35373c, M = { mat: 'siding' } as const;
+  b.box(8, 0.7, 12.4, 0x6a655f, { snow: 0.4, mat: 'stone' }).box(7.4, 4.6, 11, wall, { y: 0.6, z: -0.5, ...M });
+  gableRoof(b, { y: 5.2, z: -0.5, span: 7.4, len: 11, rise: 3.6, over: 0.5, ends: 0.4, color: roof, trim: TRIM, fill: wall });
+  b.windows({ x: 3.7, y: 1.5, z: -0.5, ry: Math.PI / 2, w: 9.4, h: 3, cols: 4, rows: 1, fillX: 0.5, fillY: 0.9, arch: true, lit: 1, glow: 0.5, colors: [0xffb65c, 0xd9694a, 0x6f93b8, 0xffd58a], rng });
   // entry tower, belfry and spire
-  b.box(3.4, 9, 3, wall, { z: 5.2, glow: 0.15 }).box(3.8, 0.35, 3.4, C.cream, { y: 9, z: 5.2, glow: 0.1 }).box(2.6, 2.3, 2.3, wall, { y: 9.3, z: 5.2, glow: 0.12 });
+  b.box(3.4, 9, 3, wall, { z: 5.2, ...M }).box(3.8, 0.3, 3.4, TRIM, { y: 9, z: 5.2 }).box(2.6, 2.3, 2.3, wall, { y: 9.3, z: 5.2, ...M });
   b.push(0, 0, 5.2).windowsAll(2.6, 2.3, 9.5, 1.9, 1, 1, 1, rng, { lit: 1, glow: 0.65, colors: [C.amber], arch: true }).pop();
-  b.box(3, 0.3, 2.7, C.cream, { y: 11.6, z: 5.2, glow: 0.1 }).cone(1.75, 4.6, 4, 0x5a3f58, { y: 11.9, z: 5.2, ry: Math.PI / 4, snow: 0.75 });
-  b.sphere(0.32, C.gold, { y: 16.6, z: 5.2, detail: 0, glow: 0.9 }).halo(0, 16.6, 5.2, C.candle, 3, 0.2).halo(0, 10.4, 5.6, C.amber, 6, 0.3);
-  b.box(1.8, 2.9, 0.16, C.cream, { y: 0.6, z: 6.72, glow: 0.1 }).box(1.4, 2.6, 0.2, C.red, { y: 0.6, z: 6.76, glow: 0.24 });
+  b.box(3, 0.26, 2.7, TRIM, { y: 11.6, z: 5.2 }).cone(1.75, 4.6, 4, roof, { y: 11.86, z: 5.2, ry: Math.PI / 4, snow: 0.75, mat: 'shingle' });
+  b.sphere(0.32, C.gold, { y: 16.6, z: 5.2, detail: 0, mat: 'metal' }).halo(0, 10.4, 5.6, C.amber, 5, 0.24);
+  b.box(1.8, 2.9, 0.16, TRIM, { y: 0.6, z: 6.72 }).box(1.4, 2.6, 0.2, 0x7d2226, { y: 0.6, z: 6.76, snow: 0, mat: 'wood' });
   miniWreath(b, 0, 2.3, 6.92, 0.42);
   b.windows({ y: 5, z: 6.7, w: 1.4, h: 1.7, cols: 1, rows: 1, fillX: 1, fillY: 1, arch: true, lit: 1, glow: 0.55, colors: [C.amber], rng });
   for (let i = 0; i < 3; i++) b.box(3 + i * 0.4, 0.6 - i * 0.2, 0.6, C.sidewalk, { z: 7 + i * 0.6 });
-  b.lights([-1.9, 9.1, 7], [1.9, 9.1, 7], WARM_BULBS, { gap: 0.55, size: 0.6 }).pool(0, 9, 6.5, C.amber, 0.5);
+  b.lights([-1.9, 9.1, 7], [1.9, 9.1, 7], WARM_BULBS, { gap: 0.55, size: 0.5, twinkle: 0.2 }).pool(0, 8.6, 5, C.amber, 0.42);
 }
 
 /* ------------------------------------------------ hero vignettes ------------------------------------------------ */
@@ -383,40 +380,40 @@ export function chapel(b: Builder, rng: Rng) {
 /** Life-size-times-five nine-banded armadillo in wire and bulbs. Nose points along +x. */
 export function lightArmadillo(b: Builder, x: number, z: number, ry: number, s = 1) {
   b.push(x, 0, z, ry, s);
-  const hide = 0x6a4f86, wire = 0x3a2f5c;
-  b.sphere(1, hide, { y: 2.1, sx: 3.6, sy: 2, sz: 2.1, detail: 2, glow: 0.12, snow: 0.35 });
+  const hide = 0x4d4640, wire = 0x2a2826;
+  b.sphere(1, hide, { y: 2.1, sx: 3.6, sy: 2, sz: 2.1, detail: 2, smooth: true, snow: 0.4 });
   for (let i = 0; i < 9; i++) {
-    const u = (i - 4) / 4.7, r = Math.sqrt(1 - u * u) * 2.2, cx = u * 3.7, pink = i % 2 === 1;
+    const u = (i - 4) / 4.7, r = Math.sqrt(1 - u * u) * 2.2, cx = u * 3.7, gold = i % 2 === 1;
     b.torus(r, 0.07, wire, { x: cx, y: 2.1, ry: Math.PI / 2, arc: Math.PI, segs: 8, sides: 3, snow: 0 });
     const m = Math.max(5, Math.round(r * 5.5));
-    for (let j = 0; j <= m; j++) { const a = (j / m) * Math.PI; b.bulb(cx, 2.1 + Math.sin(a) * r, Math.cos(a) * r * 1.02, pink ? 0xff7fbf : C.candle, 0.62, 0.35, i / 9); }
+    for (let j = 0; j <= m; j++) { const a = (j / m) * Math.PI; b.bulb(cx, 2.1 + Math.sin(a) * r, Math.cos(a) * r * 1.02, gold ? 0xffb347 : C.candle, 0.52, 0.2, i / 9); }
   }
   // head, snout, ears, tail, feet
-  b.rod([3.1, 2, 0], [4.7, 1.75, 0], 0.95, hide, { r2: 0.6, sides: 7, glow: 0.12 }).rod([4.7, 1.75, 0], [6.1, 1.25, 0], 0.58, hide, { r2: 0.2, sides: 7, glow: 0.12 });
+  b.rod([3.1, 2, 0], [4.7, 1.75, 0], 0.95, hide, { r2: 0.6, sides: 9, smooth: true }).rod([4.7, 1.75, 0], [6.1, 1.25, 0], 0.58, hide, { r2: 0.2, sides: 9, smooth: true });
   for (const k of [-1, 1]) {
-    b.cone(0.34, 1.15, 5, 0xe38fa3, { x: 3.9, y: 2.5, z: k * 0.5, rx: k * 0.35, glow: 0.25 });
+    b.cone(0.34, 1.15, 5, 0x8a5f58, { x: 3.9, y: 2.5, z: k * 0.5, rx: k * 0.35 });
     b.lights([3.4, 2.55, k * 0.7], [6, 1.35, k * 0.22], [C.candle], { gap: 0.4, size: 0.5 }).sphere(0.13, C.ink, { x: 5, y: 2, z: k * 0.5, detail: 0, snow: 0 });
-    for (const f of [-1.9, 1.9]) b.box(0.8, 0.75, 0.55, hide, { x: f, z: k * 1.2, glow: 0.12 }).lights([f - 0.3, 0.2, k * 1.55], [f + 0.5, 0.2, k * 1.55], [C.candle], { gap: 0.3, size: 0.45 });
+    for (const f of [-1.9, 1.9]) b.cyl(0.42, 0.3, 1.5, 7, hide, { x: f, z: k * 1.15, smooth: true, snow: 0 }).box(0.75, 0.2, 0.55, hide, { x: f + 0.12, z: k * 1.2 }).lights([f - 0.3, 0.2, k * 1.55], [f + 0.5, 0.2, k * 1.55], [C.candle], { gap: 0.3, size: 0.45 });
   }
-  b.sphere(0.3, 0xff3b3b, { x: 6.2, y: 1.25, glow: 0.9, detail: 0 }).halo(6.25, 1.25, 0, 0xff3b3b, 3.4, 0.5);
-  b.rod([-3.3, 1.6, 0], [-5.2, 0.7, 0.3], 0.5, hide, { r2: 0.28, sides: 6, glow: 0.12 }).rod([-5.2, 0.7, 0.3], [-7, 0.9, 0.9], 0.28, hide, { r2: 0.06, sides: 5, glow: 0.12 });
-  b.lights([-3.3, 2.2, 0], [-5.2, 1.1, 0.3], BULBS, { gap: 0.35, size: 0.55 }).lights([-5.2, 1.1, 0.3], [-7, 1.05, 0.9], BULBS, { gap: 0.35, size: 0.55 });
+  b.sphere(0.3, 0xff3b3b, { x: 6.2, y: 1.25, glow: 0.9, detail: 0 }).halo(6.25, 1.25, 0, 0xff3b3b, 3, 0.35);
+  b.rod([-3.3, 1.6, 0], [-5.2, 0.7, 0.3], 0.5, hide, { r2: 0.28, sides: 7, smooth: true }).rod([-5.2, 0.7, 0.3], [-7, 0.9, 0.9], 0.28, hide, { r2: 0.06, sides: 6, smooth: true });
+  b.lights([-3.3, 2.2, 0], [-5.2, 1.1, 0.3], WARM_BULBS, { gap: 0.35, size: 0.45, twinkle: 0.2 }).lights([-5.2, 1.1, 0.3], [-7, 1.05, 0.9], WARM_BULBS, { gap: 0.35, size: 0.45, twinkle: 0.2 });
   // hat
-  b.push(3.9, 2.85, 0).cyl(0.8, 0.86, 0.42, 9, C.cream, { rz: -0.15, glow: 0.2 }).cone(0.72, 1.7, 8, C.red, { y: 0.35, rz: 0.35, glow: 0.24 }).sphere(0.3, C.cream, { x: -0.6, y: 1.95, glow: 0.3 }).pop();
-  b.pool(0, 0.6, 7.5, 0xff9fd0, 0.42).pop();
+  b.push(3.9, 2.85, 0).cyl(0.8, 0.86, 0.42, 10, C.cream, { rz: -0.15, mat: 'fur', smooth: true }).cone(0.72, 1.7, 10, C.red, { y: 0.35, rz: 0.35, mat: 'cloth', smooth: true, snow: 0.4 }).sphere(0.3, C.cream, { x: -0.6, y: 1.95, mat: 'fur' }).pop();
+  b.pool(0, 0.6, 6, C.amber, 0.34).pop();
 }
 
 /** A pink flamingo dressed for the season. */
 function flamingo(b: Builder, x: number, z: number, ry: number) {
-  b.push(x, 0, z, ry).sphere(0.5, 0xff7fae, { y: 1.5, sx: 1.35, sy: 0.8, sz: 0.7, glow: 0.25 }).rod([0.45, 1.6, 0], [0.8, 2.3, 0], 0.11, 0xff7fae, { sides: 4, glow: 0.25 }).rod([0.8, 2.3, 0], [0.55, 2.75, 0], 0.11, 0xff7fae, { sides: 4, glow: 0.25 });
-  b.rod([0.55, 2.75, 0], [1, 2.6, 0], 0.14, C.ink, { r2: 0.03, sides: 4, snow: 0 }).cone(0.22, 0.5, 6, C.red, { x: 0.5, y: 2.82, rz: 0.3, glow: 0.2 });
+  b.push(x, 0, z, ry).sphere(0.5, 0xb8636c, { y: 1.5, sx: 1.35, sy: 0.8, sz: 0.7, smooth: true, detail: 0 }).rod([0.45, 1.6, 0], [0.8, 2.3, 0], 0.09, 0xb8636c, { sides: 5, snow: 0.3 }).rod([0.8, 2.3, 0], [0.55, 2.75, 0], 0.09, 0xb8636c, { sides: 5, snow: 0.3 });
+  b.rod([0.55, 2.75, 0], [1, 2.6, 0], 0.14, C.ink, { r2: 0.03, sides: 4, snow: 0 }).cone(0.22, 0.5, 6, C.red, { x: 0.5, y: 2.82, rz: 0.3, mat: 'cloth' });
   for (const k of [-0.12, 0.14]) b.rod([k, 0, k], [k, 1.2, k * 0.5], 0.04, C.ink, { sides: 3, snow: 0 });
   b.pop();
 }
 /** Hoop of bulbs over a path; spans x. */
 function lightArch(b: Builder, z: number, r: number, colors: readonly number[]) {
   b.torus(r, 0.07, IRON, { z, arc: Math.PI, segs: 10, sides: 3, snow: 0 });
-  const m = Math.round(r * 8); for (let i = 0; i <= m; i++) { const a = (i / m) * Math.PI; b.bulb(Math.cos(a) * r, Math.sin(a) * r, z + 0.1, colors[i % colors.length], 0.62, 0.7, i / 9); }
+  const m = Math.round(r * 8); for (let i = 0; i <= m; i++) { const a = (i / m) * Math.PI; b.bulb(Math.cos(a) * r, Math.sin(a) * r, z + 0.1, colors[i % colors.length], 0.5, 0.3, i / 9); }
 }
 
 /** Hyde Park's gloriously unhinged do-it-yourself light street. */
@@ -429,32 +426,32 @@ function thirtySeventh(h: Hood) {
     h.lot(x, z - 13, 0, { look: looks[i], scene: 99, fence: false, hand: true, front: 4 });
     // everything a ladder and a stubborn streak can achieve
     b.push(x, 0, z - 13);
-    for (let k = 0; k < 4; k++) b.lights([-4.6 + k * 0.5, 6.5 - k * 0.75, -5 + k], [4.6, 6.5 - k * 0.75, -5 + k], SCHEMES[(i + k) % 5], { gap: 0.6, size: 0.6, sag: 0.3 });
-    if (i % 2) for (const k of [0, 1.1, 2.2]) lightArch(b, 6.6 + k, 1.5, SCHEMES[(i + 1) % 5]);
-    b.lights([-7.5, 0.3, 9], [-1.5, 0.3, 9], BULBS, { gap: 0.5, size: 0.65 }).lights([1.5, 0.3, 9], [7.5, 0.3, 9], BULBS, { gap: 0.5, size: 0.65 }).pop();
+    for (let k = 0; k < 4; k++) b.lights([-4.6 + k * 0.5, 6.5 - k * 0.75, -5 + k], [4.6, 6.5 - k * 0.75, -5 + k], k === i % 4 ? BULBS : WARM_BULBS, { gap: 0.6, size: 0.5, sag: 0.3, twinkle: 0.3 });
+    if (i % 2) for (const k of [0, 1.1, 2.2]) lightArch(b, 6.6 + k, 1.5, k ? WARM_BULBS : SCHEMES[4]);
+    b.lights([-7.5, 0.3, 9], [-1.5, 0.3, 9], i % 2 ? WARM_BULBS : BULBS, { gap: 0.5, size: 0.5, twinkle: 0.3 }).lights([1.5, 0.3, 9], [7.5, 0.3, 9], i % 2 ? WARM_BULBS : BULBS, { gap: 0.5, size: 0.5, twinkle: 0.3 }).pop();
     if (i !== 2) h.lot(x + 1, z + 13, Math.PI, { look: looks[(i + 2) % 5] + 1, hand: true });
   }
   const b = h.at(x0 + 40, z);
   for (const [i, x] of [x0 + 16, x0 + 32.6, x0 + 49, x0 + 65.4].entries()) {
     const by = z - 8;
     if (i === 0) { flamingo(b, x - 1.4, by, 0.2); flamingo(b, x + 0.6, by + 1.3, 2.6); flamingo(b, x + 1.4, by - 0.8, 0.5); }
-    if (i === 1) { lightFigure(b, 'cactus', x, by, 0.1, [0x35d36b, 0xff6fc0], 1.7); }
+    if (i === 1) { lightFigure(b, 'cactus', x, by, 0.1, [0x4fae62, 0x4fae62, C.candle], 1.7); }
     if (i === 2) { // giant dropped ornaments
-      for (const [dx, dz, r, c] of [[-1.6, 0, 1.3, C.red], [1.1, 0.6, 1, C.teal], [0.4, -1.4, 0.8, C.gold]] as const) b.sphere(r, c, { x: x + dx, y: r * 0.95, z: by + dz, detail: 2, glow: 0.3, snow: 0.4 }).cyl(r * 0.24, r * 0.24, r * 0.3, 6, C.gold, { x: x + dx, y: r * 1.85, z: by + dz, glow: 0.3 }).halo(x + dx, r, by + dz + r, c, r * 4, 0.3);
+      for (const [dx, dz, r, c] of [[-1.6, 0, 1.3, C.red], [1.1, 0.6, 1, 0x2c5f4a], [0.4, -1.4, 0.8, C.gold]] as const) b.sphere(r, c, { x: x + dx, y: r * 0.95, z: by + dz, detail: 2, smooth: true, mat: 'gloss', snow: 0.5 }).cyl(r * 0.24, r * 0.24, r * 0.3, 6, C.gold, { x: x + dx, y: r * 1.85, z: by + dz, mat: 'metal' });
     }
-    if (i === 3) { lightFigure(b, 'star', x, by, 0.1, BULBS, 1.6); }
+    if (i === 3) { lightFigure(b, 'star', x, by, 0.1, WARM_BULBS, 1.6); }
   }
   // canopy criss-crossing the street from pole to pole
   const px = [0, 1, 2, 3, 4, 5].map((i) => x0 + 1 + i * 16.2);
   for (const x of px) for (const s of [-1, 1]) b.cyl(0.13, 0.18, 7, 5, C.wood, { x, z: z + s * 4, snow: 0 }).sphere(0.32, C.gold, { x, y: 7.1, z: z + s * 4, detail: 0, glow: 0.8 });
   px.forEach((x, i) => {
-    b.lights([x, 6.9, z - 4], [x, 6.9, z + 4], SCHEMES[i % 5], { gap: 0.55, sag: 0.8, size: 0.75 });
-    if (i < 5) for (const [s, c] of [[-1, i], [1, i + 2]]) b.lights([x, 6.9, z + s * 4], [px[i + 1], 6.9, z - s * 4], SCHEMES[c % 5], { gap: 0.62, sag: 1.2, size: 0.75 });
+    b.lights([x, 6.9, z - 4], [x, 6.9, z + 4], i === 2 ? BULBS : WARM_BULBS, { gap: 0.55, sag: 0.8, size: 0.6, twinkle: 0.3 });
+    if (i < 5) for (const [s, c] of [[-1, i], [1, i + 2]]) b.lights([x, 6.9, z + s * 4], [px[i + 1], 6.9, z - s * 4], c === 3 ? BULBS : WARM_BULBS, { gap: 0.62, sag: 1.2, size: 0.6, twinkle: 0.3 });
   });
-  b.pool(x0 + 24, z, 20, 0xff8fb0, 0.3, 0.16, 8).pool(x0 + 60, z, 20, 0x8fc0ff, 0.28, 0.16, 8);
-  board(b, 'hood-37th', 11, 2.1, 0x2a2350, [{ t: 'MORE IS MORE', px: 0.6, y: 0.7, color: 0xffd58a, neon: true }], { x: x0 + 41, y: 6.6, z: z + 4.2, border: 0xff6fc0, glow: 0.5 });
+  b.pool(x0 + 24, z, 16, C.amber, 0.2, 0.16, 7).pool(x0 + 60, z, 16, C.amber, 0.2, 0.16, 7);
+  board(b, 'hood-37th', 11, 2.1, 0x23252b, [{ t: 'MORE IS MORE', px: 0.6, y: 0.7, color: 0xffd58a, neon: true }], { x: x0 + 41, y: 6.6, z: z + 4.2, border: 0xb3242c, glow: 0.5 });
   for (const s of [-1, 1]) b.rod([x0 + 41 + s * 5, 0, z + 4.2], [x0 + 41 + s * 5, 6.7, z + 4.2], 0.13, C.wood, { snow: 0 });
-  for (const [x, dz, ry] of [[x0 + 22, 0.6, 0.6], [x0 + 23, 0.2, -0.4], [x0 + 46, -0.8, 1], [x0 + 56, 0.4, 3], [x0 + 57, 0.9, 2.2]] as const) folk(b, x, z + dz, ry, rng);
+  for (const [x, dz, ry] of [[x0 + 22, 0.6, 0.6], [x0 + 23, 0.2, -0.4], [x0 + 46, -0.8, 1], [x0 + 56, 0.4, 3], [x0 + 57, 0.9, 2.2]] as const) passer(b, x, z + dz, ry, rng);
   h.stamp(K.cars[3].s, x0 + 12, z + 1.9, 0);
   h.scatter(x0, x1, z - 25, z - 20, 8, { hand: true, r: 1.5 });
 }
@@ -462,12 +459,12 @@ function thirtySeventh(h: Hood) {
 /** Rainey Street: bungalows that grew up to be bars, gathered round a gravel court full of string lights. */
 function rainey(h: Hood) {
   const { x, z } = SITES.rainey, { rng } = h, b = h.at(x, z), K = kit();
-  b.strip([[x + 1, z + 8], [x + 1, z + 30.5]], 6, 0x6d6fa4, { y: 0.045, snow: 0.35 });
-  for (const k of [-1.25, 1.25]) b.strip([[x + 1 + k, z + 8.6], [x + 1 + k, z + 31.5]], 0.95, 0x3d3c6a, { y: 0.075, snow: 0 });
-  b.prism([[x - 8, z - 7], [x + 11, z - 7], [x + 12, z + 6], [x + 4, z + 10], [x - 8, z + 7]], 0.1, 0xb79a86, { snow: 0.35 });
+  b.strip([[x + 1, z + 8], [x + 1, z + 30.5]], 6, 0x5a5c62, { y: 0.045, snow: 0.55 });
+  for (const k of [-1.25, 1.25]) b.strip([[x + 1 + k, z + 8.6], [x + 1 + k, z + 31.5]], 0.95, 0x34363d, { y: 0.075, snow: 0.12 });
+  b.prism([[x - 8, z - 7], [x + 11, z - 7], [x + 12, z + 6], [x + 4, z + 10], [x - 8, z + 7]], 0.1, 0x8a7a6a, { snow: 0.45 });
   const bars: [number, number, number, number, string, string, number][] = [
-    [x - 12.5, z - 12.5, 0, 12, 'THE HALF', 'NELSON', 0x2f9c95], [x + 0.8, z - 13, 0, 2, 'BUNGALOW', 'BELLS', C.berry], [x + 14, z - 12.5, 0, 0, "HOLLY'S", 'ICE HOUSE', 0x3c4f9c],
-    [x - 14, z + 7, Math.PI / 2 - 0.35, 5, 'YULE TIDE', 'TONIC ROOM', 0x9b3f2b],
+    [x - 12.5, z - 12.5, 0, 12, 'THE HALF', 'NELSON', 0x24504c], [x + 0.8, z - 13, 0, 2, 'BUNGALOW', 'BELLS', C.berry], [x + 14, z - 12.5, 0, 0, "HOLLY'S", 'ICE HOUSE', 0x2a3a5c],
+    [x - 14, z + 7, Math.PI / 2 - 0.35, 5, 'YULE TIDE', 'TONIC ROOM', 0x7a3323],
   ];
   for (const [i, [bx, bz, ry, look, t1, t2, col]] of bars.entries()) {
     b.stamp(turned(K.houses[look], ry), bx, 0, bz, ry);
@@ -481,16 +478,16 @@ function rainey(h: Hood) {
   // the court: a wrapped oak, tables, a fire and people who said they'd only stay for one
   oak(b, x + 1.5, z - 1, 0.95, rng, { wrapped: true });
   h.ctx.solid(x + 1.5, z - 1, 7, 7, 7);
-  for (const [tx, tz, r] of [[-5, -3, 0.3], [8, -2.6, -0.3], [-3.6, 4, 0.1], [7.4, 3.6, 0.5]] as const) picnicTable(b, x + tx, z + tz, r, rng.pick([C.teal, C.red, 0x9c6a4a]), 2.8);
+  for (const [tx, tz, r] of [[-5, -3, 0.3], [8, -2.6, -0.3], [-3.6, 4, 0.1], [7.4, 3.6, 0.5]] as const) picnicTable(b, x + tx, z + tz, r, rng.pick([0x3f5f5a, 0x7d2a28, 0x6d5140]), 2.8);
   b.stamp(K.yards[0], x + 14.5, 0, z + 1.5);
   // vintage trailer kitchen on the east side
   b.push(x + 14.5, 0, z + 10.5, -0.35, 1.35).stamp(K.yards[4]).pop();
   board(b, 'hood-rainey-trailer', 4.6, 1.1, C.gold, [{ t: 'QUESO SMART', px: 0.6, y: 0.72, color: 0x7a1f3a }], { x: x + 14.3, y: 3.7, z: z + 11.2, ry: -0.35, glow: 0.5 });
   const mast: V3[] = [[x - 8.5, 5.6, z - 6], [x + 11.5, 5.6, z - 6], [x + 12, 5.6, z + 6.5], [x - 3, 5.6, z + 10]], hub: V3 = [x + 1.5, 6.9, z - 1];
   for (const m of mast) { b.cyl(0.12, 0.16, 5.7, 5, C.wood, { x: m[0], z: m[2], snow: 0 }); strand(b, m, hub, WARM_BULBS, { sag: 0.7, gap: 0.8 }); }
-  mast.forEach((m, i) => strand(b, m, mast[(i + 1) % 4], i % 2 ? BULBS : WARM_BULBS, { sag: 1.1, gap: 0.85 }));
-  for (const [px, pz, r] of [[-3.2, -5, 0.4], [-2.2, -4.6, -1.2], [5.6, 0.6, 2], [6, 5.4, 0.2], [-1.4, 6, 3], [-0.6, 6.4, -2]] as const) folk(b, x + px, z + pz, r, rng);
-  b.pool(x + 1.5, z, 13, C.amber, 0.42, 0.2, 10);
+  mast.forEach((m, i) => strand(b, m, mast[(i + 1) % 4], i === 1 ? BULBS : WARM_BULBS, { sag: 1.1, gap: 0.85 }));
+  for (const [px, pz, r] of [[-3.2, -5, 0.4], [-2.2, -4.6, -1.2], [5.6, 0.6, 2], [6, 5.4, 0.2], [-1.4, 6, 3], [-0.6, 6.4, -2]] as const) passer(b, x + px, z + pz, r, rng);
+  b.pool(x + 1.5, z, 10, C.amber, 0.26, 0.2, 8);
   for (const [tx, tz, kind] of [[26, 5, 'lit'], [27.5, 17, 'oak'], [21, 22, 'lit'], [-19.5, 20, 'pecan'], [29, -9, 'cedar']] as const) h.tree(x + tx, z + tz, { kind, hand: true, r: 1.5 });
   xmasTree(b, x + 15, 0, z - 4.5, 4.2);
   lamp(b, x + 5.6, z + 14); lamp(b, x - 3.6, z + 18);
@@ -505,7 +502,7 @@ export default function neighborhoods(ctx: WorldCtx) {
   const ax = 62, az = 292;
   h.reserve(ax - 13, az - 9, ax + 13, az + 9);
   lightArmadillo(h.at(ax, az), ax, az, 0.25, 1.05);
-  for (const [dx, dz, ry] of [[-6, 6.5, 2.7], [-4.8, 6.9, 3.4], [6, 6.6, 3.6]] as const) folk(h.at(ax, az), ax + dx, az + dz, ry, rng, { s: dx < -5 ? 0.7 : 1 });
+  for (const [dx, dz, ry] of [[-6, 6.5, 2.7], [-4.8, 6.9, 3.4], [6, 6.6, 3.6]] as const) passer(h.at(ax, az), ax + dx, az + dz, ry, rng, { s: dx < -5 ? 0.7 : 1 });
   for (const s of [-1, 1]) { h.stamp(kit().litPickets, ax + s * 9.6, az + 8.4); h.stamp(kit().litOak, ax + s * 11.5, az - 6, s, 0.95); }
 
   // south of the lake

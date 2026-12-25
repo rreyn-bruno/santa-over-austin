@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { Frame } from '../world/types';
-import { BEND_PARS, FOG_PARS, worldUniforms } from '../kit/shaders';
+import { BEND_PARS, FOG_PARS, LIGHT_PARS, worldUniforms } from '../kit/shaders';
 import { BLEND } from './common';
 
 const COUNT = 2500;
-/** One flake in this many is a big soft one drifting close to the lens. */
-const NEAR_EVERY = 16;
+/** One flake in this many drifts between us and the city, out of focus and barely there. */
+const NEAR_EVERY = 9;
 
 /**
  * Gentle snow. A fixed cloud of points is wrapped around the camera's view in the vertex shader, so it follows
@@ -20,7 +20,7 @@ export class Snowfall {
     for (let i = 0; i < COUNT; i++) {
       for (let j = 0; j < 3; j++) p[i * 3 + j] = Math.random();
       const near = i % NEAR_EVERY === 0;
-      k[i * 3] = near ? 0.35 + Math.random() * 0.6 : 0.2 + 0.34 * Math.random() ** 2.2; k[i * 3 + 1] = Math.random(); k[i * 3 + 2] = near ? 1 : 0;
+      k[i * 3] = near ? 0.10 + Math.random() * 0.14 : 0.12 + 0.20 * Math.random() ** 2.4; k[i * 3 + 1] = Math.random(); k[i * 3 + 2] = near ? 1 : 0;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aK', new THREE.BufferAttribute(k, 3)); // size, phase, near layer
@@ -42,8 +42,9 @@ export class Snowfall {
 
 const VERT = /* glsl */ `
 ${BEND_PARS}
+${LIGHT_PARS}
 uniform vec3 uCentre, uLens, uDrift; uniform float uSnowT, uPixel;
-attribute vec3 aK; varying float vA, vNear, vFogD;
+attribute vec3 aK; varying float vA, vNear, vFogD; varying vec3 vL;
 void main(){
   bool near = aK.z > 0.5;
   vec3 box = near ? vec3(74.0, 60.0, 74.0) : vec3(190.0, 96.0, 190.0), c = near ? uLens : uCentre;
@@ -57,16 +58,20 @@ void main(){
   vFogD = length(mv.xyz); vNear = aK.z;
   float px = aK.x * uPixel / max(1.0, -mv.z);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(px, 1.5, 90.0);
-  vA = edge * min(1.0, px / 1.5) * (near ? 0.13 * smoothstep(9.0, 22.0, -mv.z) : 0.62 * smoothstep(8.0, 26.0, -mv.z)) * smoothstep(0.0, 1.5, p.y);
+  gl_PointSize = clamp(px, 1.4, uPixel * 0.0085);
+  // moonlit by default, briefly gold where it falls through lamplight
+  vec4 lm = texture2D(uLight, (p.xz - uLightRect.xy) * uLightRect.zw); float l = kitLum(lm.rgb) + 1e-4, dh = (lm.a / l - p.y) * 0.16;
+  vL = vec3(0.30, 0.37, 0.50) + min(1.1, l * 1.7) * exp(-dh * dh) * vec3(1.05, 0.72, 0.40);
+  float far = -mv.z, size = 0.55 + 0.45 * fract(aK.y * 13.7);
+  vA = edge * min(1.0, px * px / 1.96) * size * (near ? 0.34 * smoothstep(10.0, 30.0, far) : 0.80 * smoothstep(12.0, 40.0, far)) * smoothstep(0.0, 1.5, p.y);
 }`;
 const FRAG = /* glsl */ `
 ${FOG_PARS}
-varying float vA, vNear;
+varying float vA, vNear; varying vec3 vL;
 void main(){
   float r = length(gl_PointCoord - 0.5) * 2.0;
-  float m = vNear > 0.5 ? pow(max(0.0, 1.0 - r * r), 1.5) : pow(max(0.0, 1.0 - r), 1.2);
+  float m = vNear > 0.5 ? pow(max(0.0, 1.0 - r), 1.6) : pow(max(0.0, 1.0 - r * r), 1.4);
   float a = m * vA * (1.0 - cityFog() * 0.8);
   if (a < 0.004) discard;
-  gl_FragColor = vec4(vec3(0.66, 0.74, 1.0) * a, a * 0.55);
+  gl_FragColor = vec4(vL * a, a * 0.45);
 }`;

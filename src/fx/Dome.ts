@@ -31,13 +31,12 @@ void main(){
   vec3 n = normalize(vN), e = normalize(vE);
   float rim = pow(clamp(1.0 - dot(n, e), 0.001, 1.0), 3.2);
   float ang = atan(n.x, n.z);
-  vec3 tint = 0.5 + 0.5 * cos(vec3(0.0, 2.1, 4.2) + ang * 2.0 + n.y * 5.0 - uNow * 0.9);
-  vec3 c = mix(vec3(0.42, 0.62, 1.0), tint, 0.4) * rim * 0.62;
+  vec3 c = mix(vec3(0.34, 0.48, 0.70), vec3(0.95, 0.62, 0.32), smoothstep(0.45, 0.0, n.y) * 0.6) * rim * 0.55; // cold glass, warm where it meets the lit snow
   float sweep = pow(max(0.001, 0.5 + 0.5 * sin(ang * 1.0 + n.y * 4.0 - uNow * 1.6)), 24.0);
-  c += vec3(1.0, 0.72, 0.42) * sweep * (0.05 + rim * 0.5);
+  c += vec3(1.0, 0.72, 0.42) * sweep * (0.03 + rim * 0.35);
   float gl = pow(max(0.001, dot(n, normalize(vec3(-0.45, 0.72, 0.62)))), 60.0); // window glint on the glass
   c += vec3(0.8, 0.9, 1.0) * gl * 0.22;
   vec2 g = vec2(ang * 16.0, n.y * 22.0), id = floor(g); float r = h(id);
-  c += vec3(1.0, 0.85, 0.6) * step(0.93, r) * smoothstep(0.32, 0.0, length(fract(g) - 0.5)) * pow(max(0.001, 0.5 + 0.5 * sin(uNow * (2.0 + r * 4.0) + r * 80.0)), 6.0) * 0.8;
+  c += vec3(0.85, 0.90, 1.0) * step(0.95, r) * smoothstep(0.22, 0.0, length(fract(g) - 0.5)) * pow(max(0.001, 0.5 + 0.5 * sin(uNow * (2.0 + r * 4.0) + r * 80.0)), 6.0) * 0.8;
   gl_FragColor = vec4(c * uAmt * smoothstep(0.0, 0.08, n.y) * uGlow * (1.0 - cityFog()), 0.0);
 }`;

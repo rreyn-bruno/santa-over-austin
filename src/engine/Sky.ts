@@ -23,7 +23,7 @@ export class Sky {
           vec3 d = normalize(vD);
           float e = d.y - uHorizon;
           // haze lit from below by the town, clearing to a deep winter blue
-          vec3 c = mix(uFogColor, vec3(0.050, 0.054, 0.082), smoothstep(-0.02, 0.05, e) * 0.7);
+          vec3 c = mix(uFogColor, vec3(0.036, 0.045, 0.078), smoothstep(-0.02, 0.05, e) * 0.7);
           c = mix(c, vec3(0.011, 0.027, 0.078), smoothstep(0.02, 0.17, e));
           c = mix(c, vec3(0.003, 0.008, 0.030), smoothstep(0.15, 0.62, e));
           // stars on a cube grid
@@ -42,11 +42,11 @@ export class Sky {
           vec2 mp = vec2(dot(d, mx), dot(d, my)) / R;
           float disc = smoothstep(R, R - 0.0014, md), limb = sqrt(max(0.0, 1.0 - dot(mp, mp)));
           float maria = smoothstep(0.42, 0.70, n2(mp * 1.6 + 5.0) * 0.65 + n2(mp * 4.1 + 2.0) * 0.35), pits = n2(mp * 9.0) * 0.6 + n2(mp * 19.0) * 0.4;
-          c = mix(c, vec3(0.95, 0.94, 0.88) * (0.72 + 0.28 * limb) * (1.0 - maria * 0.42) * (0.86 + 0.22 * pits), disc);
+          c = mix(c, vec3(0.76, 0.76, 0.72) * (0.66 + 0.34 * limb) * (1.0 - maria * 0.50) * (0.86 + 0.22 * pits), disc);
           c += vec3(0.36, 0.44, 0.58) * (exp(-md * 26.0) * 0.20 + exp(-md * 7.0) * 0.045) * (1.0 - disc);
           // thin drifting cloud, brightest near the moon
           float az = atan(d.x, -d.z), cl = n2(vec2(az * 5.0 + uTime * 0.010, e * 26.0)) * 0.55 + n2(vec2(az * 13.0 - uTime * 0.012, e * 60.0 + 9.0)) * 0.30 + n2(vec2(az * 31.0, e * 140.0)) * 0.15;
-          c += vec3(0.062, 0.088, 0.145) * smoothstep(0.50, 0.92, cl) * smoothstep(0.0, 0.05, e) * smoothstep(0.42, 0.10, e) * (0.22 + 1.1 * exp(-md * 5.0)) * (1.0 - disc * 0.7);
+          c += vec3(0.050, 0.078, 0.140) * smoothstep(0.50, 0.92, cl) * smoothstep(0.0, 0.05, e) * smoothstep(0.42, 0.10, e) * (0.22 + 1.1 * exp(-md * 5.0)) * (1.0 - disc * 0.7);
           gl_FragColor = vec4(c, 1.0);
         }`,
     });

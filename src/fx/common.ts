@@ -3,7 +3,7 @@ import { C } from '../core/palette';
 
 /**
  * All effects share one blend mode: colours are premultiplied, so alpha 0 is pure added light and alpha 1 is
- * solid paint. That lets glows, sparkles and paper confetti live in the same draw call.
+ * solid paint. That lets glows, sparks and powder snow live in the same draw call.
  */
 export const BLEND = {
   transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
@@ -18,11 +18,12 @@ export type Tint = readonly [number, number, number];
 const col = new THREE.Color();
 export const tint = (hex: number, gain = 1): Tint => { col.setHex(hex); return [col.r * gain, col.g * gain, col.b * gain]; };
 
+/** Firelight and frost: every spark in the game is one of these. */
 export const T = {
-  gold: tint(C.gold, 1.15), amber: tint(0xff9d2e, 1.15), cream: tint(C.cream, 0.9), red: tint(0xf02a3a, 1.25), green: tint(0x2fc46a, 1.05),
-  pink: tint(0xff6f9f, 1.1), ice: tint(0x7cc4ff, 1.05), mint: tint(0x6fe8b4, 0.95), violet: tint(0xa277ff, 1.15), orange: tint(0xf26a12, 1.25),
+  gold: tint(0xffb04a, 1.05), amber: tint(0xff8a2a, 1.05), cream: tint(C.cream, 0.85), red: tint(0xe0301f, 1.1), green: tint(0x3f9a58, 0.9),
+  ice: tint(0xb4cbe8, 0.62), snow: tint(0xd6d8dc, 0.34), orange: tint(0xf26a12, 1.15),
 };
-export const FESTIVE = [T.red, T.gold, T.green, T.cream, T.pink] as const;
+export const EMBERS = [T.gold, T.gold, T.amber, T.cream] as const, HEARTH = [T.gold, T.amber, T.red, T.cream] as const, POWDER = [T.snow, T.snow, T.ice] as const;
 
 export const rand = (a: number, b: number) => a + (b - a) * Math.random();
 export const pick = <V>(l: readonly V[]): V => l[(Math.random() * l.length) | 0];

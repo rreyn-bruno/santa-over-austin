@@ -86,17 +86,11 @@ uniform float uNow, uGlow; varying vec4 vC, vS; varying vec3 vP; varying float v
 void main(){
   float e = clamp(vEdge, 0.0, 1.0), up = clamp(vP.y, 0.0, 1.0); // antialiasing can sample outside slivers of triangle
   float soft = e * e * (0.45 + 0.55 * pow(e, 10.0));
-  float fade = pow(max(0.0, 1.0 - up), 1.7) * (vS.x < 0.0 ? smoothstep(0.0, 0.22, up) : mix(0.4, 1.0, smoothstep(0.05, 0.22, up)));
-  float bands = 0.80 + 0.20 * sin(vP.z * 0.42 - uNow * 1.7 + vSeed) + 0.13 * sin(vP.z * 0.17 + uNow * 0.6 + vSeed * 3.0);
-  float swirl = 0.88 + 0.22 * sin(vP.x * 3.0 + vP.z * 0.22 - uNow * 1.1);
-  vec3 c = vC.rgb;
-  if (vS.w > 0.5) { // Cotton Street: red, gold and green climbing the beam
-    float q = fract(vP.z * 0.035 - uNow * 0.16 + vP.x * 0.16) * 3.0;
-    vec3 a = vec3(1.0, 0.13, 0.14), b = vec3(1.0, 0.58, 0.12), g = vec3(0.12, 0.72, 0.28);
-    c = mix(mix(a, b, smoothstep(0.5, 1.0, q)), mix(g, a, smoothstep(2.5, 3.0, q)), smoothstep(1.5, 2.0, q));
-  }
+  float fade = pow(max(0.0, 1.0 - up), 1.7) * (vS.x < 0.0 ? smoothstep(0.0, 0.22, up) : smoothstep(0.02, 0.30, up)) /* rises out of nothing above the parcel */;
+  float bands = 0.92 + 0.08 * sin(vP.z * 0.17 - uNow * 0.7 + vSeed) + (vS.w > 0.5 ? 0.12 * sin(vP.x * 2.0 + vP.z * 0.16 - uNow * 1.0) : 0.0), swirl = 1.0;
+  vec3 c = mix(vC.rgb, vC.rgb * vec3(1.0, 1.12, 1.35), up);
   float k = soft * fade * bands * swirl * vC.a * uGlow * (1.0 - cityFog() * 0.45);
-  gl_FragColor = vec4(c * k, min(0.55, k * 0.95)); // partial cover keeps the hue true over pale snow
+  gl_FragColor = vec4(c * k, min(0.35, k * 0.55)); // a little cover keeps the hue true over pale snow
 }`;
 const GROUND_V = /* glsl */ `
 varying float vKind;
@@ -124,36 +118,28 @@ void main(){
   vec2 p = vP.xy; float r = length(p), aa = fwidth(r) + 0.004, haze = 1.0 - cityFog() * 0.75, near = vS.z, sp = vS.w;
   vec3 c = vec3(0.0); float a = 0.0;
   if (vP.z > 0.5) {                                             // halo behind the floating gift
-    float ang = atan(p.x, p.y + 1e-5), glow = pow(max(0.0, 1.0 - r), 2.2);
-    float rays = pow(max(0.001, 0.5 + 0.5 * cos(ang * 8.0 + uNow * 0.5)), 5.0) * pow(max(0.0, 1.0 - r), 1.5);
-    c = vC.rgb * (glow * 0.42 + rays * 0.4 * max(vS.y, near)); a = glow * 0.3;
-    if (sp > 0.5) {
-      float beat = 1.0 + 0.07 * pow(max(0.001, 0.5 + 0.5 * sin(uNow * 4.2)), 3.0), d = sdHeart(p * 1.28 / beat) ;
-      float line = smoothstep(0.055, 0.015, abs(d));
-      c = vec3(1.0, 0.16, 0.22) * (line * 1.5 + 0.30 * exp(-abs(d) * 9.0) * smoothstep(1.0, 0.75, r)) + vec3(1.0, 0.55, 0.14) * glow * 0.3;
+    float glow = pow(max(0.0, 1.0 - r), 2.4);
+    c = vC.rgb * glow * (0.20 + 0.20 * max(vS.y, near)); a = glow * 0.12;
+    if (sp > 0.5) {                                             // Cotton Street: a heart bent from one glowing wire
+      float d = sdHeart(p * 1.28), hum = 0.90 + 0.10 * sin(uNow * 2.1), line = smoothstep(0.034, 0.008, abs(d));
+      c = (vec3(1.0, 0.60, 0.22) * line * 1.5 + vec3(1.0, 0.40, 0.12) * 0.22 * exp(-abs(d) * 9.0) * smoothstep(1.0, 0.75, r)) * hum + vec3(1.0, 0.62, 0.25) * glow * 0.22;
       a += line * 0.5;
     }
   } else if (vKind > 0.5) {                                     // expanding ring of light
-    float k = clamp(vS.y, 0.0, 1.0), R = 1.0 - pow(1.0 - k, 2.6), d = r - R, w = mix(0.03, 0.055, k);
+    float k = clamp(vS.y, 0.0, 1.0), R = 1.0 - pow(1.0 - k, 2.6), d = r - R, w = mix(0.035, 0.09, k);
     float ring = exp(-(d * d) / (w * w)) + 0.35 * exp(-abs(d) * 11.0), wake = smoothstep(R - 0.55, R, r) * smoothstep(w, -w, d) * 0.28;
-    float ang = atan(p.x, p.y + 1e-5), glint = 0.82 + 0.18 * sin(ang * 36.0 + k * 9.0);
-    float sparks = pow(max(0.001, 0.5 + 0.5 * cos(ang * 24.0)), 40.0) * exp(-(d + 0.10) * (d + 0.10) * 800.0); // beads of light chasing the rim
-    float q = (ring * glint + wake + sparks * 0.9) * pow(max(0.0, 1.0 - k), 1.2) * smoothstep(1.25, 1.1, r);
+    float ang = atan(p.x, p.y + 1e-5), n = 0.75 + 0.25 * sin(ang * 23.0 + sin(ang * 7.0) * 3.0);
+    float q = (ring * n * 0.42 + wake * 0.9) * pow(max(0.0, 1.0 - k), 1.2) * smoothstep(1.25, 1.1, r);
     c = vC.rgb * q; a = min(0.6, q * 0.5);
-  } else {                                                      // landing ring with rotating candy-cane dashes
-    float R = 1.0 + 0.045 * sin(uNow * 3.0) + near * 0.24, w = 0.10 + 0.025 * vS.y + near * 0.03;
-    float band = smoothstep(w + aa, w - aa, abs(r - R));
-    float t = fract((atan(p.y, p.x + 1e-5) / 6.2831853) * 14.0 + (r - R) * 2.6 - uNow * (0.35 + near * 0.8));
-    float at = min(0.25, fwidth((r - R) * 2.6) + 14.0 * aa / 6.28 / max(r, 0.2));
-    float stripe = smoothstep(0.0, at, t) * smoothstep(0.5 + at, 0.5, t);
-    vec3 A = mix(vec3(0.42, 0.62, 1.0), vec3(1.0, 0.09, 0.11), max(vS.y, near)), B = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.70), max(vS.y, near));
-    if (sp > 0.5) { A = mod(floor((atan(p.y, p.x + 1e-5) / 6.2831853) * 14.0 + (r - R) * 2.6 - uNow * (0.35 + near * 0.8)), 2.0) < 0.5 ? vec3(1.0, 0.09, 0.11) : vec3(0.06, 0.55, 0.20); B = vec3(1.0, 0.62, 0.16); }
-    vec3 candy = mix(B, A, stripe) * (0.80 - 0.06 * near);
-    float glow = exp(-abs(r - R) * 6.5) * 0.30;
-    float call = fract(uNow * (0.55 + near * 0.5)), in1 = exp(-(r - R * (1.0 - call)) * (r - R * (1.0 - call)) * 400.0) * call * (1.0 - call) * 2.2 * step(r, R);
-    float disc = smoothstep(R, 0.0, r) * 0.16;
-    c = candy * band + vC.rgb * vec3(1.0, 0.92, 0.8) * ((glow + disc) * (1.0 - band) * (1.0 + 0.7 * near) + in1 * (0.35 + 0.4 * max(vS.y, near)));
-    a = band * 0.88 + (glow + disc) * 0.5 * (1.0 - band); c *= mix(0.62, 1.0, max(max(vS.y, near), sp)); 
+  } else {                                                      // lamplight on the snow inside the evergreen ring (the ring itself is a real wreath, see Gifts)
+    float hot = max(vS.y, near), R = 1.0 + near * 0.16, d = r - R, breath = 0.90 + 0.10 * sin(uNow * 1.7), ang = atan(p.y, p.x + 1e-5) / 6.2831853;
+    float bulb = pow(0.5 + 0.5 * cos(ang * 6.2831853 * 18.0), 3.0);        // light thrown by each little bulb
+    float rim = exp(-abs(d) * 5.2) * (0.45 + 0.75 * bulb * exp(-abs(d) * 5.0)), disc = smoothstep(R, 0.15, r);
+    float call = fract(uNow * 0.45), at = r - R * (1.0 - call), in1 = exp(-at * at * 160.0) * call * (1.0 - call) * step(r, R) * hot * (0.35 + near);
+    vec3 warm = mix(vC.rgb, vec3(1.0, 0.66, 0.34), 0.35);
+    float k = (rim * mix(0.42, 0.62, hot) + disc * mix(0.05, 0.17, hot) * (1.0 + near) + in1 * 0.45) * breath * (1.0 + 0.35 * sp);
+    c = warm * k; a = min(0.35, k * 0.30);
+    float edge0 = smoothstep(0.030 + aa, 0.018 - aa * 0.3, abs(d - 0.105)) * (1.0 - hot) * 0.35; c += vec3(0.62, 0.74, 0.92) * edge0; a += edge0 * 0.4; // frosted rim while it waits its turn
     float edge = smoothstep(1.7, 1.35, r); c *= edge; a *= edge;
   }
   gl_FragColor = vec4(c * vC.a * uGlow * haze, a * vC.a * haze);

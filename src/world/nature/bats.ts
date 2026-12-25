@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Builder } from '../../kit/Builder';
-import { BEND_PARS, FOG_PARS, worldUniforms } from '../../kit/shaders';
+import { BEND_PARS, FOG_PARS, LIGHT_PARS, worldUniforms } from '../../kit/shaders';
 import { FONT_DISPLAY, FONT_SIGN, fitText } from '../../kit/signs';
-import { BULBS, C } from '../../core/palette';
+import { C, WARM_BULBS } from '../../core/palette';
 import { clamp, damp, makeRng } from '../../core/rng';
 import { CAMERA_YAW, EGGS } from '../layout';
 import { garland, lamp } from '../props/street';
@@ -21,13 +21,13 @@ function batGeometry(): THREE.BufferGeometry {
     const n = g.index ? g.toNonIndexed() : g, a = n.attributes.position;
     for (let i = 0; i < a.count; i += 3) tri(hex, ...[0, 1, 2].map((k) => [a.getX(i + k), a.getY(i + k), a.getZ(i + k)]));
   };
-  const fur = 0x7a5670, fur2 = 0x94697c, skin = 0x7a5fb0, skin2 = 0x9a7cd0;
+  const fur = 0x8a6248, fur2 = 0xa67c5c, skin = 0x5f4438, skin2 = 0x7a5846;
   solid(new THREE.IcosahedronGeometry(0.25, 1).scale(1, 0.9, 1.7), fur);
   solid(new THREE.IcosahedronGeometry(0.235, 1).translate(0, 0.12, 0.46), fur2);
   solid(new THREE.ConeGeometry(0.05, 0.45, 4).rotateX(-1.7).translate(0, -0.02, -0.6), skin); // the free tail
   for (const s of [-1, 1]) {
     solid(new THREE.ConeGeometry(0.11, 0.26, 4).rotateZ(-s * 0.6).translate(s * 0.23, 0.27, 0.42), fur);
-    solid(new THREE.IcosahedronGeometry(0.045, 0).translate(s * 0.1, 0.17, 0.67), 0xfff1d6);
+    solid(new THREE.IcosahedronGeometry(0.045, 0).translate(s * 0.1, 0.17, 0.67), 0x0c0b0d);
     // scalloped membrane: shoulder, wrist, tip, two trailing points, hip
     const S = [s * 0.16, 0.05, 0.3, 0], W = [s * 0.66, 0.05, 0.5, 0.5], T = [s * 1.24, 0.05, 0.12, 1], A = [s * 0.9, 0.05, -0.3, 0.72], M = [s * 0.74, 0.05, -0.12, 0.58], B = [s * 0.46, 0.05, -0.42, 0.34], H = [s * 0.13, 0.05, -0.36, 0];
     const f = (hex: number, a: number[], b: number[], d: number[]) => (s > 0 ? tri(hex, a, b, d) : tri(hex, a, d, b));
@@ -35,9 +35,9 @@ function batGeometry(): THREE.BufferGeometry {
   }
   // hat, tipped back at a jaunty angle
   const hat = (g: THREE.BufferGeometry) => g.rotateX(-0.42).rotateZ(0.16).translate(0.02, 0.33, 0.42);
-  solid(hat(new THREE.CylinderGeometry(0.23, 0.25, 0.1, 7)), 0xfff6e8);
-  solid(hat(new THREE.ConeGeometry(0.2, 0.52, 7).translate(0, 0.29, 0)), 0xf03a40);
-  solid(hat(new THREE.IcosahedronGeometry(0.105, 0).translate(0, 0.58, 0)), 0xfff6e8);
+  solid(hat(new THREE.CylinderGeometry(0.23, 0.25, 0.1, 7)), 0xcfc6b8);
+  solid(hat(new THREE.ConeGeometry(0.2, 0.52, 7).translate(0, 0.29, 0)), 0xc8222b);
+  solid(hat(new THREE.IcosahedronGeometry(0.105, 0).translate(0, 0.58, 0)), 0xcfc6b8);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -97,14 +97,15 @@ export default function bats(ctx: WorldCtx) {
         vFogD = length(mv.xyz); gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
-      ${FOG_PARS}
+      ${FOG_PARS} ${LIGHT_PARS}
       varying vec3 vCol; varying vec3 vW;
       void main(){
         vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
         if (dot(n, cameraPosition - vW) < 0.0) n = -n;
         float moon = max(0.0, dot(n, normalize(vec3(-0.62, 0.76, -0.2)))), lamp = max(0.0, dot(n, normalize(vec3(-0.75, -0.35, 0.45)))), front = max(0.0, dot(n, normalize(cameraPosition - vW)));
-        vec3 c = vCol * (vec3(0.40, 0.42, 0.78) * (0.35 + moon * 0.9) + vec3(1.0, 0.62, 0.34) * (lamp * 0.55 + 0.10) + front * vec3(0.30, 0.26, 0.30));
-        c += vCol * step(0.5, vCol.r) * 0.32; // hats stay jolly and legible
+        float rim = pow(1.0 - front, 3.0), warm = min(1.0, kitLum(texture2D(uLight, (vW.xz - uLightRect.xy) * uLightRect.zw).rgb) * 1.6);
+        vec3 c = vCol * (vec3(0.52, 0.60, 0.80) * (0.55 + moon * 1.2) + vec3(1.0, 0.66, 0.38) * (lamp * 1.0 + 0.22) * (0.45 + warm)) + vec3(0.075, 0.095, 0.140) * rim;
+        c += vCol * step(vCol.g * 3.0, vCol.r) * 0.45; // the hats still have to read
         gl_FragColor = vec4(mix(c, uFogColor, cityFog()), 1.0);
       }`,
   });
@@ -129,24 +130,25 @@ function sign(ctx: WorldCtx) {
   const b = new Builder(), x = 21, z = 173.5;
   b.push(x, 0, z, CAMERA_YAW * 0.8);
   for (const s of [-4.4, 4.4]) b.cyl(0.24, 0.3, 7.6, 7, C.wood, { x: s, z: -0.36, snow: 0 }).cone(0.42, 0.45, 7, C.wood, { x: s, y: 7.6, z: -0.36 });
-  b.box(10.6, 5.2, 0.35, 0x6b4334, { y: 1.9 }).box(11.2, 0.35, 0.8, C.wood, { y: 7.05 });
+  b.box(10.6, 5.2, 0.35, 0x4d3a2d, { y: 1.9, mat: 'wood' }).box(11.2, 0.35, 0.8, C.wood, { y: 7.05 });
   b.sign('bats-notice', 10.1, 4.75, (g, w, h) => {
-    g.fillStyle = '#2a2458'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#f6c453'; g.lineWidth = 5; g.strokeRect(9, 9, w - 18, h - 18);
+    g.fillStyle = '#1d2a33'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#b8924e'; g.lineWidth = 5; g.strokeRect(9, 9, w - 18, h - 18);
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#fff1d6'; fitText(g, 'Gone to Mexico.', w / 2, h * 0.27, w * 0.84, h * 0.3, FONT_DISPLAY);
-    g.fillStyle = '#f6c453'; fitText(g, 'BACK IN SPRING.', w / 2, h * 0.56, w * 0.8, h * 0.29, FONT_SIGN, '700');
-    g.fillStyle = '#ff9d8a'; fitText(g, '— THE BATS', w / 2 + w * 0.06, h * 0.82, w * 0.5, h * 0.19, FONT_SIGN, '600');
+    g.fillStyle = '#e9dfc8'; fitText(g, 'Gone to Mexico.', w / 2, h * 0.27, w * 0.84, h * 0.3, FONT_DISPLAY);
+    g.fillStyle = '#d3a551'; fitText(g, 'BACK IN SPRING.', w / 2, h * 0.56, w * 0.8, h * 0.29, FONT_SIGN, '700');
+    g.fillStyle = '#c98a76'; fitText(g, '— THE BATS', w / 2 + w * 0.06, h * 0.82, w * 0.5, h * 0.19, FONT_SIGN, '600');
     // a small bat, for the avoidance of doubt
     const c = w * 0.2, y = h * 0.81, u = h * 0.1;
-    g.fillStyle = '#c9b2ff'; g.beginPath(); g.moveTo(c, y - u * 0.5);
+    g.fillStyle = '#8d8478'; g.beginPath(); g.moveTo(c, y - u * 0.5);
     for (const k of [1, -1]) { const q = (a: number, d: number) => g.lineTo(c + k * a * u, y + d * u); if (k > 0) { q(0.35, -0.9); q(0.5, -0.35); q(1.4, -0.9); q(2.5, 0.1); q(1.7, 0.05); q(1.2, 0.55); q(0.6, 0.35); q(0, 0.9); } else { q(0.6, 0.35); q(1.2, 0.55); q(1.7, 0.05); q(2.5, 0.1); q(1.4, -0.9); q(0.5, -0.35); q(0.35, -0.9); } }
     g.fill();
-  }, { y: 2.12, z: 0.18, glow: 0.42 });
-  garland(b, [-5, 7.3, 0.35], [5, 7.3, 0.35], 0.35, BULBS);
+  }, { y: 2.12, z: 0.18, glow: 0.16 });
+  garland(b, [-5, 7.3, 0.35], [5, 7.3, 0.35], 0.35, WARM_BULBS);
   // a Santa hat somebody hung on the corner post
-  b.cyl(0.55, 0.6, 0.25, 9, C.cream, { x: 4.4, y: 7.75, snow: 0 }).cone(0.5, 1.1, 8, C.red, { x: 4.4, y: 7.95, rz: -0.2, snow: 0 }).sphere(0.2, C.cream, { x: 4.65, y: 9.05, snow: 0 });
-  b.pool(0, 2.4, 6, C.amber, 0.42);
+  b.cyl(0.55, 0.6, 0.25, 9, C.cream, { x: 4.4, y: 7.75, snow: 0 }).cone(0.5, 1.1, 10, C.red, { x: 4.4, y: 7.95, rz: -0.2, snow: 0.3, smooth: true, mat: 'cloth' }).sphere(0.2, C.cream, { x: 4.65, y: 9.05, snow: 0, smooth: true, mat: 'fur' });
+  for (const s of [-2.6, 2.6]) b.rod([s, 7.2, 0.4], [s, 7.7, 1.5], 0.05, C.ink, { snow: 0 }).cyl(0.1, 0.3, 0.3, 8, C.ink, { x: s, y: 7.5, z: 1.5, rx: -0.5 }).pushR(s, 5.2, 1.0, 1.4, 0, 0).pool(0, 0, 2.6, C.amber, 0.34, 0).pop();
+  b.pool(0, 2.4, 4.2, C.amber, 0.26);
   b.pop();
   lamp(b, x - 7.2, z + 2.4);
   ctx.add(b); ctx.solid(x, z, 11, 2, 8, CAMERA_YAW * 0.8);

@@ -53,7 +53,7 @@ vec3 kitLocal(vec3 p, vec3 n){
   float lx = kitLum(texture2D(uLight, uv + vec2(1.6 * uLightRect.z, 0.0)).rgb), lz = kitLum(texture2D(uLight, uv + vec2(0.0, 1.6 * uLightRect.w)).rgb);
   float dy = c.a / l - p.y;                                  // how far above us the light sits
   vec3 d = normalize(vec3((lx - l) * 9.0 / (l + 0.02), dy + 0.4, (lz - l) * 9.0 / (l + 0.02)) + 1e-4);
-  float wrap = clamp(dot(n, d) * 0.62 + 0.38, 0.0, 1.0);
+  float wrap = clamp(dot(n, d) * 0.62 + 0.38, 0.20, 1.0);
   float k = l * l / (l + 0.10) / (1.0 + l * 0.55) / l;        // quick to fall away, slow to burn out: pools, not fog
   return c.rgb * k * vec3(1.06, 0.92, 0.74) * wrap * exp(-max(0.0, abs(dy) - 3.0) * 0.19) * uLocal;
 }`;
@@ -88,7 +88,7 @@ float kitN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 
 /** Night surroundings as seen in glass and polished metal: dark sky, town glow low down. */
 const ENV = /* glsl */ `
-vec3 kitEnv(vec3 r){ return mix(vec3(0.150, 0.098, 0.052), vec3(0.020, 0.032, 0.062), smoothstep(-0.12, 0.30, r.y)) + vec3(0.9, 1.0, 1.2) * 0.9 * pow(max(0.0, dot(r, vec3(-0.62, 0.75, -0.21))), 260.0); }`;
+vec3 kitEnv(vec3 r){ return mix(vec3(0.082, 0.062, 0.048), vec3(0.020, 0.032, 0.062), smoothstep(-0.12, 0.30, r.y)) + vec3(0.9, 1.0, 1.2) * 0.9 * pow(max(0.0, dot(r, vec3(-0.62, 0.75, -0.21))), 260.0); }`;
 
 /** Colour and relief for each SURF, from the point's place on its own model so nothing swims when it moves. */
 const SURFACE = /* glsl */ `
@@ -106,9 +106,9 @@ const SURFACE = /* glsl */ `
     float w = sid == 1 ? 0.035 : sid == 2 ? 0.045 : 0.03, joint = 1.0 - smoothstep(w * 0.4, w * 1.3 + px * 0.5, sid == 4 ? min(e.x, v * sz.y) : min(e.x, e.y));
     base *= mix(1.0, sid == 1 ? 0.70 + 0.55 * hh : 0.86 + 0.26 * hh, f);
     base = mix(base, sid == 1 ? vec3(0.30, 0.27, 0.25) : base * 0.5, joint * f * (sid == 2 ? 0.55 : 0.75));
-    kitH = (-joint * 0.05 + hh * 0.012 + (sid == 4 ? (1.0 - v) * 0.05 : 0.0)) * f;
+    kitH = (-joint * 0.05 + hh * 0.012 + (sid == 4 ? (1.0 - v) * 0.05 : 0.0)) * (1.0 - smoothstep(0.05, 0.16, px / sz.y)); // relief fades before colour, or it breaks into dashes
   } else if (sid == 3) {
-    float v = fract(q.y / 0.44), f = FADE(0.44); base *= mix(1.0, 0.62 + 0.42 * smoothstep(0.0, 0.16 + px, v), f); kitH = (1.0 - v) * 0.05 * f; base *= 0.94 + 0.1 * kitN(vec2(q.x * 0.8, floor(q.y / 0.44) * 7.0));
+    float v = fract(q.y / 0.44), f = FADE(0.44); base *= mix(1.0, 0.62 + 0.42 * smoothstep(0.0, 0.16 + px, v), f); kitH = (1.0 - v) * 0.05 * (1.0 - smoothstep(0.03, 0.09, px / 0.44)); base *= 0.94 + 0.1 * kitN(vec2(q.x * 0.8, floor(q.y / 0.44) * 7.0));
   } else if (sid == 5 || sid == 10) {
     float g = sid == 5 ? kitN(q * vec2(1.4, 13.0)) * 0.6 + kitN(q.yx * vec2(1.4, 13.0)) * 0.4 : kitN(q * vec2(7.0, 1.3)); base *= 0.66 + 0.62 * g; kitH = g * 0.05 * FADE(0.3);
   } else if (sid == 9 || sid == 14) {
@@ -210,7 +210,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: { fx?: boolea
         // soft contact shading near the ground
         diffuseColor.rgb *= mix(mix(0.66, 1.0, smoothstep(-0.5, 4.0, vWPos.y)), 1.0, snowy);` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        ${fx ? 'if (kitH != 0.0) normal = kitBump(normal, vCutP, kitH * (1.0 - smoothstep(60.0, 170.0, vFogD)));' : ''}`)
+        ${fx ? 'if (kitH != 0.0 && sid != 11 && sid != 12) normal = kitBump(normal, vCutP, kitH * (1.0 - smoothstep(60.0, 170.0, vFogD)));' : ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         ${fx ? /* glsl */ `
         if (pane) {
@@ -229,7 +229,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: { fx?: boolea
         }
         // glitter in the snow
         vec2 gp0 = floor(vWPos.xz * 5.0); float gh = kitHash(gp0);
-        totalEmissiveRadiance += snowy * step(0.988, gh) * pow(max(0.0, sin(uTime * (1.0 + gh * 40.0) * 0.12 + gh * 400.0)), 14.0) * vec3(0.7, 0.8, 1.0) * 0.8 * smoothstep(150.0, 40.0, vFogD);` : ''}`)
+        totalEmissiveRadiance += snowy * smoothstep(0.32, 0.12, length(fract(vWPos.xz * 5.0) - 0.5)) * step(0.988, gh) * pow(max(0.0, sin(uTime * (1.0 + gh * 40.0) * 0.12 + gh * 400.0)), 14.0) * vec3(0.7, 0.8, 1.0) * 0.8 * smoothstep(150.0, 40.0, vFogD);` : ''}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.indirectDiffuse += diffuseColor.rgb * kitLocal(vWPos, inverseTransformDirection(normal, viewMatrix));`)
       .replace('#include <opaque_fragment>', /* glsl */ `#include <opaque_fragment>

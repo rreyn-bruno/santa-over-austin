@@ -83,9 +83,9 @@ export class Engine {
   readonly sky = new Sky();
   readonly moon = new THREE.DirectionalLight(0x86aaf0, 0.66);
   readonly fill = new THREE.DirectionalLight(0x6f86b8, 0.10);
-  readonly hemi = new THREE.HemisphereLight(0x3d5f9e, 0x23273a, 0.52);
+  readonly hemi = new THREE.HemisphereLight(0x4163a2, 0x2b3148, 0.68);
   /** Warm light carried by the sleigh; brightens whatever Santa passes over. */
-  readonly lantern = new THREE.PointLight(0xffb65c, 0, 46, 1.3);
+  readonly lantern = new THREE.PointLight(0xffd0a0, 0, 46, 1.3);
   /** Spare light for bursts and special moments. */
   readonly burst = new THREE.PointLight(0xffd58a, 0, 90, 1.2);
   quality: Quality = 2;
