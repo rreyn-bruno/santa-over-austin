@@ -141,10 +141,10 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
         vec2 slope = wind * vec2(0.0);
         slope += (big.yz * vec2(0.022, 0.060) * 5.0 + mid.yz * vec2(0.085, 0.26) * 1.0) * wind; // row-vector product = back to world axes
 
-        // snow: moonlit crests, violet hollows, a little rose where the horizon light catches
+        // snow: moonlit crests, blue hollows
         float hgt = big.x * 0.62 + mid.x * 0.38;
-        vec3 snow = mix(vec3(0.42, 0.40, 0.65), vec3(0.80, 0.80, 0.93), smoothstep(0.18, 0.85, hgt));
-        snow = mix(snow, vec3(0.74, 0.56, 0.76), smoothstep(0.40, 0.95, noised(gp * 0.013 + 4.0).x) * 0.55);
+        vec3 snow = mix(vec3(0.50, 0.56, 0.69), vec3(0.83, 0.87, 0.94), smoothstep(0.18, 0.85, hgt));
+        snow *= 0.88 + 0.16 * noised(gp * 0.013 + 4.0).x;
         snow *= 0.97 + 0.06 * grit * fine;
 
         float rd = gm.r + (rough - 0.5) * 0.35 * (1.0 - pave * 0.6);
@@ -154,32 +154,30 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
         vec2 slab = abs(fract(gp / 2.6) - 0.5) * 2.6;
         float joint = smoothstep(0.10, 0.02, min(1.3 - slab.x, 1.3 - slab.y)) * fine;
         vec2 sid = floor(gp / 2.6);
-        vec3 stone = mix(vec3(0.250, 0.225, 0.345), vec3(0.330, 0.285, 0.385), kitHash(sid)) * (1.0 - joint * 0.30);
+        vec3 stone = mix(vec3(0.205, 0.205, 0.215), vec3(0.285, 0.275, 0.270), kitHash(sid)) * (1.0 - joint * 0.30);
         float left = smoothstep(0.42, 0.72, mid.x * 0.62 + rough * 0.38 + joint * 0.06);
         float swept = clamp(1.0 - left * 0.80, 0.0, 1.0);
         float walk = smoothstep(2.75, 2.45, rd) * mix(0.72, 1.0, pave);
         float plaza = smoothstep(0.35, -0.25, path) * smoothstep(0.6, 1.4, gm.r);
-        vec3 trail = mix(vec3(0.36, 0.30, 0.40), vec3(0.44, 0.40, 0.54), rough) * (0.93 + 0.14 * grit * fine);
+        vec3 trail = mix(vec3(0.31, 0.29, 0.28), vec3(0.42, 0.42, 0.44), rough) * (0.93 + 0.14 * grit * fine);
         vec3 col = mix(snow, mix(snow, stone, swept), max(pave * 0.86, walk));
         col = mix(col, trail, plaza * (0.80 - left * 0.35) * (1.0 - walk));
 
         // kerb: pale lip then a dark gutter
         float land = smoothstep(-0.10, -0.02, vWPos.y);
-        col = mix(col, vec3(0.44, 0.44, 0.66), smoothstep(0.55, 0.40, gm.r) * smoothstep(-0.05, 0.05, gm.r) * 0.85 * land);
+        col = mix(col, vec3(0.42, 0.44, 0.49), smoothstep(0.55, 0.40, gm.r) * smoothstep(-0.05, 0.05, gm.r) * 0.85 * land);
         // asphalt: wheel tracks worn dark, slush between lanes, snow creeping in from the gutter
         float aw = clamp(px * 0.6, 0.03, 0.5), road = smoothstep(aw, -aw, gm.r) * land;
         float lat = gm.g, k = gm.a;
         float tr = k < 0.5 ? wheel(lat, 2.5, 0.34) : k < 1.5 ? max(wheel(lat, 1.95, 0.32), wheel(lat, 5.55, 0.32)) : max(wheel(lat, 4.6, 0.36), wheel(lat, 8.7, 0.36));
         tr = mix(tr, 0.8, clamp(gm.b, 0.0, 1.0));
         tr = mix(0.45, 1.0, tr * (0.45 + 0.8 * mid.x));
-        vec3 tar = mix(vec3(0.072, 0.066, 0.128), vec3(0.098, 0.088, 0.156), rough) * (0.9 + 0.2 * grit * fine);
-        vec3 slush = mix(vec3(0.112, 0.105, 0.190), vec3(0.215, 0.205, 0.33), smoothstep(0.35, 0.8, mid.x));
+        vec3 tar = mix(vec3(0.040, 0.042, 0.050), vec3(0.066, 0.068, 0.078), rough) * (0.9 + 0.2 * grit * fine);
+        vec3 slush = mix(vec3(0.085, 0.090, 0.108), vec3(0.200, 0.212, 0.245), smoothstep(0.35, 0.8, mid.x));
         vec3 asphalt = mix(slush, tar, clamp(tr, 0.0, 1.0));
         float creep = smoothstep(-1.5, -0.05, gm.r + (mid.x - 0.5) * 1.5 + (rough - 0.5) * 0.8);
         asphalt = mix(asphalt, snow * 0.86, creep * 0.85);
         col = mix(col, asphalt, road);
-        // the city's glow bouncing off the snow
-        col *= mix(vec3(1.0), vec3(1.16, 0.98, 0.86), vGround.y * 0.8);
         diffuseColor.rgb = col;
         float wild = (1.0 - road) * (1.0 - max(walk, pave * 0.8)) * (1.0 - plaza * 0.7);`)
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
@@ -192,7 +190,7 @@ function groundMaterial(map: THREE.Texture): THREE.Material {
           normal = normalize(normal - (viewMatrix * vec4(sl.x, 0.0, sl.y, 0.0)).xyz * land);
         }`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
-        totalEmissiveRadiance += col * vec3(1.0, 0.62, 0.36) * vGround.y * 0.055 * uGlow;
+        totalEmissiveRadiance += col * vec3(1.0, 0.66, 0.40) * vGround.y * 0.012 * uGlow; // the town's glow, bounced off low cloud
         { vec2 cell = floor(gp * 4.0); float gh = kitHash(cell);
           float tw = pow(max(0.0, sin(uTime * (0.35 + gh * 1.3) + gh * 400.0)), 10.0);
           vec2 q = fract(gp * 4.0) - 0.5;

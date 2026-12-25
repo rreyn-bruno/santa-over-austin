@@ -4,7 +4,7 @@ import { BEND_PARS, FOG_PARS, patchMaterial, worldUniforms } from './shaders';
 /** The single solid material nearly everything is drawn with. */
 export const solidMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { fx: true });
 /** Same look, never cut away: for the sleigh, dogs, and other actors. */
-export const actorMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { fx: true, cut: false });
+export const actorMaterial = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { fx: true, cut: false, actor: true });
 
 /** Twinkling string-light bulbs, drawn as soft additive points. */
 export const bulbMaterial = new THREE.ShaderMaterial({
@@ -34,7 +34,7 @@ export const bulbMaterial = new THREE.ShaderMaterial({
       float core = smoothstep(0.34, 0.12, r);
       float halo = pow(1.0 - r, 2.6);
       float hot = min(1.0, max(vCol.r, max(vCol.g, vCol.b)) * 1.1); // dim, large glows get no white centre
-      vec3 c = vCol * (halo * 0.75 + core * 1.5 * hot) + vec3(1.0) * core * 0.55 * hot * hot;
+      vec3 c = vCol * (halo * 0.46 + core * 1.9 * hot) + vec3(1.0, 0.92, 0.8) * core * 0.45 * hot * hot;
       gl_FragColor = vec4(c * vI * uGlow * (1.0 - cityFog() * 0.75), 1.0);
     }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -56,7 +56,7 @@ export const poolMaterial = new THREE.ShaderMaterial({
     uniform float uGlow; varying vec3 vCol; varying vec2 vUv;
     void main(){
       float r = length(vUv - 0.5) * 2.0;
-      float a = pow(max(0.0, 1.0 - r), 1.8);
+      float a = pow(max(0.0, 1.0 - r), 1.8) * 0.30; // only the haze: the light map does the real lighting
       gl_FragColor = vec4(vCol * a * uGlow * (1.0 - cityFog()), 1.0);
     }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,

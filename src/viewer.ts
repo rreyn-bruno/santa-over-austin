@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import './ui/fonts.css';
 import { Engine } from './engine/Engine';
+import { bakeLights } from './engine/LightMap';
 import { shared } from './kit/shaders';
 import { Builder } from './kit/Builder';
 import { bus } from './core/bus';
@@ -34,6 +35,7 @@ const mods = import.meta.glob<{ default: BuildModule }>('./world/**/*.ts');
     ctx.add(g);
   }
   eng.scene.add(ctx.root);
+  bakeLights(eng.renderer, ctx.root);
   if (q.has('day')) { eng.scene.add(new THREE.AmbientLight(0xffffff, 1.6)); }
   const sl = (q.get('sleigh') ?? '9999,0,9999').split(',').map(Number);
   const sleigh = new THREE.Vector3(...(sl as [number, number, number]));

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { shared } from '../kit/shaders';
@@ -8,27 +9,71 @@ import { Sky } from './Sky';
 
 export type Quality = 0 | 1 | 2;
 
-/** Final look: filmic tone map, gentle violet shadows / warm highlights, vignette. */
+/** Final look: contact shadows, filmic tone map, cool quiet shadows / candle-warm highlights, soft vignette. */
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uVignette: { value: 0.32 }, uFade: { value: 0 }, uFlash: { value: 0 } },
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, tAO: { value: null as THREE.Texture | null }, uAO: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uVignette: { value: 0.52 }, uFade: { value: 0 }, uFlash: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: /* glsl */ `
-    varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uVignette, uFade, uFlash;
+    varying vec2 vUv; uniform sampler2D tDiffuse, tAO; uniform vec2 uTexel; uniform float uAO, uVignette, uFade, uFlash;
     vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
+      if (uAO > 0.0) {
+        float a = 0.25 * (texture2D(tAO, vUv + uTexel * vec2(-1.0, -1.0)).r + texture2D(tAO, vUv + uTexel * vec2(1.0, -1.0)).r + texture2D(tAO, vUv + uTexel * vec2(-1.0, 1.0)).r + texture2D(tAO, vUv + uTexel).r);
+        c *= mix(1.0, a, uAO * (1.0 - smoothstep(0.35, 1.1, max(c.r, max(c.g, c.b))))); // things that shine are never dirtied
+      }
       c += uFlash * vec3(1.0, 0.8, 0.5) * 0.35;
-      c = aces(c * 1.08);
+      c = aces(c * 1.12);
       float l = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(c, c * vec3(0.93, 0.93, 1.10), (1.0 - smoothstep(0.0, 0.45, l)) * 0.6);
-      c = mix(vec3(l), c, 1.12);
-      vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * uVignette * 1.7;
-      c = mix(c, vec3(0.016, 0.02, 0.07), uFade);
+      c = mix(c, vec3(l) * vec3(0.66, 0.95, 1.50), (1.0 - smoothstep(0.0, 0.16, l)) * 0.38);
+      c = mix(c, c * vec3(1.05, 1.0, 0.92), smoothstep(0.25, 0.9, l));
+      vec2 q = vUv - vec2(0.5, 0.48); c *= 1.0 - smoothstep(0.10, 0.95, dot(q, q) * 1.9) * uVignette;
+      c = mix(c, vec3(0.006, 0.010, 0.024), uFade);
       c = pow(max(c, 0.0), vec3(1.0 / 2.2));
       c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0 * 1.5;
       gl_FragColor = vec4(c, 1.0);
     }`,
 };
+
+/** Soft contact shadows where things meet, worked out from the depth buffer at half size. */
+class AmbientOcclusion extends Pass {
+  readonly target = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
+  private mat: THREE.ShaderMaterial; private quad: FullScreenQuad;
+  constructor(private cam: THREE.PerspectiveCamera, taps: number) {
+    super(); this.needsSwap = false;
+    this.mat = new THREE.ShaderMaterial({
+      defines: { TAPS: taps }, uniforms: { tDepth: { value: null }, uInv: { value: new THREE.Matrix4() }, uSize: { value: new THREE.Vector2() }, uScale: { value: 1 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv; uniform highp sampler2D tDepth; uniform mat4 uInv; uniform vec2 uSize; uniform float uScale;
+        vec3 at(vec2 uv){ vec4 p = uInv * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+        void main(){
+          vec3 P = at(vUv); float z = -P.z; if (z > 420.0) { gl_FragColor = vec4(1.0); return; }
+          vec2 e = 1.0 / uSize; vec3 r = at(vUv + vec2(e.x, 0.0)) - P, l = P - at(vUv - vec2(e.x, 0.0)), u = at(vUv + vec2(0.0, e.y)) - P, d = P - at(vUv - vec2(0.0, e.y));
+          vec3 N = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+          float R = 2.6, pxr = clamp(R * uScale / z, 3.0, 70.0), sum = 0.0;
+          vec2 g = mod(floor(gl_FragCoord.xy), 4.0); float rot = (g.x * 4.0 + g.y + mod(g.x + g.y, 2.0) * 7.0) / 16.0 * 6.2832;
+          for (int i = 0; i < TAPS; i++) {
+            float k = (float(i) + 0.5) / float(TAPS), a = rot + k * 17.0; vec2 o = vec2(cos(a), sin(a)) * k * pxr;
+            vec3 v = at(vUv + o * e) - P; float vv = dot(v, v);
+            sum += max(0.0, dot(v, N) - 0.012 * z * 0.1 - 0.03) / (vv + 0.25) * step(vv, R * R * 3.0);
+          }
+          float ao = max(0.0, 1.0 - sum * 2.1 / float(TAPS));
+          gl_FragColor = vec4(vec3(mix(ao, 1.0, smoothstep(220.0, 420.0, z))), 1.0);
+        }`,
+      depthTest: false, depthWrite: false,
+    });
+    this.quad = new FullScreenQuad(this.mat);
+  }
+  override setSize(w: number, h: number) { this.target.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1)); }
+  override render(r: THREE.WebGLRenderer, _w: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
+    const u = this.mat.uniforms, t = this.target;
+    u.tDepth.value = read.depthTexture; u.uInv.value.copy(this.cam.projectionMatrixInverse); u.uSize.value.set(t.width, t.height);
+    u.uScale.value = t.height / 2 / Math.tan(THREE.MathUtils.degToRad(this.cam.fov / 2));
+    r.setRenderTarget(t); this.quad.render(r);
+  }
+  override dispose() { this.target.dispose(); this.mat.dispose(); this.quad.dispose(); }
+}
 
 /** Renderer, lights, sky, post-processing and automatic quality scaling. */
 export class Engine {
@@ -36,15 +81,15 @@ export class Engine {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(40, 1, 4, 900);
   readonly sky = new Sky();
-  readonly moon = new THREE.DirectionalLight(0xa9bcff, 1.15);
-  readonly fill = new THREE.DirectionalLight(0x9a7bff, 0.3);
-  readonly hemi = new THREE.HemisphereLight(0x5f6fe0, 0x7a4c74, 0.62);
+  readonly moon = new THREE.DirectionalLight(0x86aaf0, 0.66);
+  readonly fill = new THREE.DirectionalLight(0x6f86b8, 0.10);
+  readonly hemi = new THREE.HemisphereLight(0x3d5f9e, 0x23273a, 0.52);
   /** Warm light carried by the sleigh; brightens whatever Santa passes over. */
   readonly lantern = new THREE.PointLight(0xffb65c, 0, 46, 1.3);
   /** Spare light for bursts and special moments. */
   readonly burst = new THREE.PointLight(0xffd58a, 0, 90, 1.2);
   quality: Quality = 2;
-  private composer!: EffectComposer; private bloom!: UnrealBloomPass; private grade!: ShaderPass;
+  private composer!: EffectComposer; private bloom!: UnrealBloomPass; private ao?: AmbientOcclusion; private grade!: ShaderPass;
   private shadowKey = '';
   private slow = 0; private fast = 0; private settle = 0;
   autoQuality = true;
@@ -72,15 +117,18 @@ export class Engine {
   }
 
   private setup() {
-    this.composer?.dispose();
+    this.composer?.dispose(); this.ao?.dispose(); this.ao = undefined;
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.quality === 2 ? 4 : this.quality === 1 ? 2 : 0 });
+    if (this.quality > 0) rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.7, 0.85);
+    if (this.quality > 0) this.composer.addPass((this.ao = new AmbientOcclusion(this.camera, this.quality === 2 ? 12 : 7)));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.75, 0.8);
     this.bloom.enabled = this.quality > 0;
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
+    this.grade.uniforms.tAO.value = this.ao?.target.texture ?? null; this.grade.uniforms.uAO.value = this.ao ? 0.85 : 0;
     this.resize();
   }
   setQuality(q: Quality) { if (q !== this.quality) { this.quality = q; this.setup(); } this.settle = 0; }
@@ -91,6 +139,7 @@ export class Engine {
     this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
     this.bloom.setSize((w * pr) / 2, (h * pr) / 2);
+    if (this.ao) this.grade.uniforms.uTexel.value.set(1 / this.ao.target.width, 1 / this.ao.target.height);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   };
   set fade(v: number) { this.grade.uniforms.uFade.value = v; }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { WINDOWS } from '../core/palette';
+import { C, WINDOWS } from '../core/palette';
 import type { Rng } from '../core/rng';
 import { actorMaterial, bulbMaterial, poolMaterial, solidMaterial } from './materials';
+import { SURF, type Surf } from './shaders';
 import { allocSign, signMaterial, type SignDraw } from './signs';
 
 /** Placement + finish options shared by every primitive. */
@@ -17,7 +18,12 @@ export interface P {
   flicker?: number;
   /** Smooth normals (organic shapes). Default false = crisp facets. */
   smooth?: boolean;
+  /** What it is made of: adds real texture, relief and shine. Guessed from well-known palette colours when left out. */
+  mat?: Surf;
 }
+/** Palette colours that always mean one material. */
+const GUESS = new Map<number, Surf>([[C.brick, 'brick'], [C.limestone, 'stone'], [C.granite, 'stone'], [C.graniteDark, 'stone'], [C.wood, 'wood'], [C.bark, 'bark'], [C.oak, 'foliage'],
+  [C.pine, 'needles'], [C.pineDark, 'needles'], [C.glass, 'gloss'], [C.glassLight, 'gloss'], [C.gold, 'metal'], [C.ink, 'metal']]);
 /** A colour, or a function of the primitive's LOCAL (pre-placement) position for gradients/patterns. */
 export type Color = number | ((x: number, y: number, z: number) => number);
 
@@ -68,6 +74,8 @@ export class Builder {
   private signs = new Map<number, { pos: Buf; nor: Buf; uv: Buf; col: Buf }>();
   private stack: THREE.Matrix4[] = [];
   private m = new THREE.Matrix4();
+  /** Set true on Builders for characters and vehicles: unspecified surfaces stay clean instead of weathered. */
+  actorish = false;
 
   /* ---- transform stack ---- */
   /** Enter a local frame. Always pair with pop(). */
@@ -104,6 +112,7 @@ export class Builder {
     const fnCol = typeof color === 'function';
     if (!fnCol) COL.setHex(color as number);
     const glow = p.glow ?? 0, snow = glow > 0 ? (p.snow ?? 0) : (p.snow ?? 1), fl = p.flicker ?? 0;
+    const surf = SURF[p.mat ?? (fnCol ? 'plaster' : GUESS.get(color as number) ?? (this.actorish ? 'plain' : 'plaster'))] / 17, pane = p.mat === 'window';
     const flip = m.determinant() < 0;
     const vs = [A, B, D];
     for (let i = 0; i < n; i += 3) {
@@ -113,7 +122,7 @@ export class Builder {
         const v = vs[k].fromBufferAttribute(gp as THREE.BufferAttribute, j);
         if (fnCol) COL.setHex((color as (x: number, y: number, z: number) => number)(v.x, v.y, v.z));
         this.col.a[this.col.n++] = COL.r; this.col.a[this.col.n++] = COL.g; this.col.a[this.col.n++] = COL.b;
-        this.fx.a[this.fx.n++] = glow; this.fx.a[this.fx.n++] = snow; this.fx.a[this.fx.n++] = fl; this.fx.a[this.fx.n++] = 0;
+        this.fx.a[this.fx.n++] = glow; this.fx.a[this.fx.n++] = pane ? v.x + 0.5 : snow; this.fx.a[this.fx.n++] = pane ? v.y : fl; this.fx.a[this.fx.n++] = surf;
         if (p.smooth) {
           N.fromBufferAttribute(gn as THREE.BufferAttribute, j).applyMatrix3(N3).normalize();
           this.nor.a[this.nor.n++] = N.x; this.nor.a[this.nor.n++] = N.y; this.nor.a[this.nor.n++] = N.z;
@@ -249,10 +258,14 @@ export class Builder {
       const lit = rng() < (o.lit ?? 0.65);
       this.mesh(g, lit ? rng.pick(o.colors ?? WINDOWS) : (o.dark ?? 0x23295c), {
         x: -o.w / 2 + cw * (c + 0.5), y: ch * r + (ch - wh) / 2, z: 0.05, sx: ww, sy: wh,
-        glow: lit ? (o.glow ?? 0.5) * rng.range(0.6, 1.1) : 0, snow: 0, flicker: lit && rng() < 0.3 ? rng() : 0,
+        glow: lit ? (o.glow ?? 0.5) * rng.range(0.6, 1.1) : 0, mat: 'window', flicker: lit && rng() < 0.3 ? rng() : 0,
       });
     }
     return this.pop();
+  }
+  /** One window with a room behind it, w x h, bottom-centre at (x, y, z), facing +z before ry. glow 0 = nobody home. */
+  pane(w: number, h: number, color: number, p: P = {}): this {
+    return this.mesh(geo('win', () => new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0)), color, { ...p, sx: w * (p.sx ?? 1), sy: h * (p.sy ?? 1), mat: 'window' });
   }
   /** Windows on all four sides of a w x d block. */
   windowsAll(w: number, d: number, y: number, h: number, colsW: number, colsD: number, rows: number, rng: Rng, o: Partial<Parameters<Builder['windows']>[0]> = {}): this {
